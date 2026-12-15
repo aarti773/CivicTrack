@@ -3,7 +3,7 @@ import { cleanImage } from "./images.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
-
+import { escalate } from "./worker.js";
 import { Issue } from "./issues.js";
 import { Photo } from "./images.js";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
@@ -117,6 +117,34 @@ test("CivicTrack integrated workflow", async (t) => {
       .expect(code);
   await change(citizen, "Verify", {}, 403);
   await change(admin, "Start", {}, 409);
+  await admin
+    .put("/api/admin/rules")
+    .send({ category: "Roads", severity: "High", hours: 2 })
+    .expect(200);
+  const dup = (await citizen.post("/api/complaints").send(data).expect(201))
+    .body.tracking;
+  const doc = await Issue.findOne({ tracking: dup });
+  assert.ok(doc && Math.abs(doc.due.getTime() - Date.now() - 7200000) < 30000);
+  const near = { category: data.category, lat: data.lat, lng: data.lng };
+  assert.equal(
+    (await citizen.post("/api/complaints/nearby").send(near)).body.length,
+    2,
+  );
+  assert.equal(
+    (await citizen.post("/api/complaints/nearby").send({ ...near, lat: 21 }))
+      .body.length,
+    0,
+  );
+  await admin
+    .post("/api/complaints/" + dup + "/actions")
+    .send({ action: "Merge", target: id })
+    .expect(200);
+  await Issue.updateOne({ tracking: id }, { due: new Date(0) });
+  assert.equal(await escalate(), 1);
+  assert.equal(await escalate(), 0);
+  assert.equal((await admin.get("/api/notifications")).body.unread, 1);
+  await admin.post("/api/notifications/read").expect(200);
+  assert.equal((await admin.get("/api/notifications")).body.unread, 0);
   await change(admin, "Verify");
   const department = (
     await admin
