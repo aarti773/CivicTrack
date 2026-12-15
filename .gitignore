@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env*
+!.env.example
+node-v*/
+node.zip
+.cache/
+*.log
+*.tsbuildinfo
