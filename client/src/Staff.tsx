@@ -1,0 +1,266 @@
+import { useEffect, useState } from "react";
+import { Account, api, fields, failure, toast } from "./api";
+import { Issue, upload } from "./Reports";
+export type Unit = { _id: string; name: string };
+export function Staff({
+  units,
+  refresh,
+}: {
+  units: Unit[];
+  refresh: () => void;
+}) {
+  const [users, set] = useState<Account[]>([]),
+    [page, go] = useState(1),
+    [email, search] = useState(""),
+    [version, update] = useState(0),
+    [logs, log] = useState<
+      {
+        action: string;
+        detail: string;
+        createdAt: string;
+        target: string;
+        actor: string;
+      }[]
+    >([]),
+    [auditPage, move] = useState(1);
+  useEffect(() => {
+    api
+      .get("/admin/users", { params: { page, email: email || undefined } })
+      .then((r) => set(r.data.users))
+      .catch(failure);
+  }, [page, email, version]);
+  useEffect(() => {
+    api
+      .get("/admin/audit", { params: { page: auditPage } })
+      .then((r) => log(r.data))
+      .catch(failure);
+  }, [auditPage, version]);
+  return (
+    <section>
+      <details>
+        <summary>Departments and accounts</summary>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const f = e.currentTarget;
+            try {
+              await api.post("/admin/departments", fields(f));
+              f.reset();
+              refresh();
+              toast("Department created");
+            } catch (e) {
+              failure(e);
+            }
+          }}
+        >
+          <label>
+            New department
+            <input name="name" required />
+          </label>
+          <button>Create department</button>
+        </form>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            go(1);
+            search(String(fields(e.currentTarget).email));
+          }}
+        >
+          <label>
+            Exact account email
+            <input type="email" name="email" />
+          </label>
+          <button>Search accounts</button>
+        </form>
+        {users.map((u) => (
+          <form
+            key={u._id + version}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const data = fields(e.currentTarget);
+              try {
+                await api.patch("/admin/users/" + u._id, {
+                  department: data.department || undefined,
+                  disabled: !!data.disabled,
+                });
+                update((n) => n + 1);
+                toast("Account updated");
+              } catch (e) {
+                failure(e);
+              }
+            }}
+          >
+            <b>
+              {u.name} · {u.email}
+            </b>
+            {u.role !== "Admin" && (
+              <>
+                <p>Officer ID · {u._id}</p>
+                <label>
+                  Role and department
+                  <select name="department" defaultValue={u.department}>
+                    <option value="">Citizen</option>
+                    {units.map((d) => (
+                      <option key={d._id} value={d._id}>
+                        Officer · {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <input
+                    name="disabled"
+                    type="checkbox"
+                    defaultChecked={u.disabled}
+                  />{" "}
+                  Disable account{" "}
+                </label>
+                <button>Save access</button>
+              </>
+            )}
+          </form>
+        ))}
+        <button disabled={page === 1} onClick={() => go(page - 1)}>
+          Previous
+        </button>{" "}
+        <button disabled={users.length < 20} onClick={() => go(page + 1)}>
+          Next
+        </button>
+      </details>
+      <details
+        onToggle={(e) => {
+          if (e.currentTarget.open) update((n) => n + 1);
+        }}
+      >
+        <summary>Audit history</summary>
+        {logs.map((l, i) => (
+          <p key={i}>
+            {new Date(l.createdAt).toLocaleString()} · {l.action} · {l.target}{" "}
+            {l.detail} · {l.actor || "System"}
+          </p>
+        ))}
+        <button disabled={auditPage === 1} onClick={() => move(auditPage - 1)}>
+          Previous
+        </button>{" "}
+        <button disabled={logs.length < 25} onClick={() => move(auditPage + 1)}>
+          Next
+        </button>
+      </details>
+    </section>
+  );
+}
+export function Actions({
+  item,
+  user,
+  units,
+  reload,
+}: {
+  item: Issue;
+  user: Account;
+  units: Unit[];
+  reload: () => void;
+}) {
+  const admin = user.role === "Admin",
+    staff = user.role !== "Citizen",
+    s = item.status;
+  const [busy, wait] = useState(false);
+  const choices = [
+    admin && s === "Reported" && "Verify",
+    admin && ["Verified", "Assigned", "In progress"].includes(s) && "Assign",
+    staff && s === "Assigned" && "Start",
+    staff && s === "In progress" && "Proof",
+    !staff && s === "Awaiting confirmation" && "Confirm",
+    !staff && s === "Awaiting confirmation" && "Reopen",
+    admin &&
+      !["Merged", "Resolved", "Awaiting confirmation"].includes(s) &&
+      "Deadline",
+    admin && !["Resolved", "Merged"].includes(s) && "Merge",
+    staff && "Note",
+  ].filter((v): v is string => !!v);
+  return (
+    <>
+      {item.notes?.map((n, i) => (
+        <p key={i}>Internal · {n.text}</p>
+      ))}
+      {choices.map((action) => (
+        <details key={action}>
+          <summary>{action}</summary>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const f = e.currentTarget;
+              const { files, officer, due, ...rest } = fields(f);
+              wait(true);
+              try {
+                await api.post("/complaints/" + item.tracking + "/actions", {
+                  action,
+                  ...rest,
+                  officer: officer || undefined,
+                  due: due ? new Date(String(due)).toISOString() : undefined,
+                  photos: files ? await upload(f) : undefined,
+                });
+                reload();
+                toast("Report updated");
+              } catch (e) {
+                failure(e);
+              } finally {
+                wait(false);
+              }
+            }}
+          >
+            {action === "Assign" && (
+              <>
+                <label>
+                  Department
+                  <select name="department" required>
+                    {units.map((d) => (
+                      <option key={d._id} value={d._id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Officer ID (optional, from accounts)
+                  <input name="officer" />
+                </label>
+              </>
+            )}
+            {action === "Merge" && (
+              <label>
+                Older tracking ID within 150 m<input required name="target" />
+              </label>
+            )}
+            {action === "Deadline" && (
+              <label>
+                Local deadline
+                <input required type="datetime-local" name="due" />
+              </label>
+            )}
+            {action === "Proof" && (
+              <label>
+                Resolution photos
+                <input
+                  required
+                  type="file"
+                  name="files"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp"
+                />
+              </label>
+            )}
+            {["Proof", "Note", "Reopen"].includes(action) && (
+              <label>
+                {action === "Reopen" ? "Reason" : "Remarks"}
+                <textarea name="remarks" required minLength={3} />
+              </label>
+            )}
+            <button disabled={busy}>
+              {action === "Confirm" ? "Confirm resolution" : action}
+            </button>
+          </form>
+        </details>
+      ))}
+    </>
+  );
+}

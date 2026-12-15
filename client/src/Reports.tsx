@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-
+import { Actions, Staff, Unit } from "./Staff";
 import { categories, states, levels, Status } from "../../shared/domain";
 import { api, fields, failure, toast, Account } from "./api";
 import { MapView, Point } from "./Map";
@@ -195,9 +195,16 @@ export function Reports({ user }: { user: Account }) {
     [page, go] = useState(1),
     [total, count] = useState(0),
     [revision, refresh] = useState(0);
-  const [params, filter] = useState({}),
+  const [units, setUnits] = useState<Unit[]>([]),
+    [params, filter] = useState({}),
     [stats, summary] = useState<Record<string, number>>({});
-
+  useEffect(() => {
+    if (user.role === "Admin")
+      api
+        .get("/admin/departments")
+        .then((r) => setUnits(r.data))
+        .catch(failure);
+  }, [revision]);
   function reload() {
     refresh((n) => n + 1);
   }
@@ -240,6 +247,7 @@ export function Reports({ user }: { user: Account }) {
         </button>
       )}
 
+      {user.role === "Admin" && <Staff units={units} refresh={reload} />}
       {user.role !== "Citizen" && (
         <div className="row">
           {Object.entries({
@@ -348,6 +356,7 @@ export function Reports({ user }: { user: Account }) {
                 </div>
               ))}
             </details>
+            <Actions item={item} user={user} units={units} reload={reload} />
           </article>
         ))
       )}
