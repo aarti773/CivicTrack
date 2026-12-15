@@ -1,5 +1,6 @@
 import { images } from "./images.js";
 import { complaints } from "./complaints.js";
+import { admin } from "./admin.js";
 import express, { ErrorRequestHandler } from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -34,6 +35,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use("/api/auth", auth);
+app.use("/api/admin", admin);
 app.use("/api/images", images);
 app.use("/api/complaints", complaints);
 app.get("/api/health", (_, res) => res.json({ ok: true }));

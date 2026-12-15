@@ -96,6 +96,33 @@ test("CivicTrack integrated workflow", async (t) => {
     .expect(201);
   await other.post("/api/auth/login").send(second).expect(200);
   assert.equal((await other.get("/api/complaints")).body.total, 0);
+  const admin = request.agent(app),
+    adminLogin = { ...login, email: "admin@example.org" };
+  await admin
+    .post("/api/auth/register")
+    .send({ ...adminLogin, name: "Admin" })
+    .expect(201);
+  await User.updateOne({ email: adminLogin.email }, { role: "Admin" });
+  await admin.post("/api/auth/login").send(adminLogin).expect(200);
+  await citizen.get("/api/admin/users").expect(403);
+  const department = (
+    await admin
+      .post("/api/admin/departments")
+      .send({ name: "Works" })
+      .expect(201)
+  ).body._id;
+  const officer = (await other.get("/api/auth/me")).body._id;
+
+  await admin
+    .patch("/api/admin/users/" + officer)
+    .send({ department, disabled: false })
+    .expect(200);
+  await other.get("/api/auth/me").expect(401);
+  await other.post("/api/auth/login").send(second).expect(200);
+  const reportAudit = (await admin.get("/api/admin/audit")).body.find(
+    (a: { action: string }) => a.action === "Report",
+  );
+  assert.equal(reportAudit.actor, undefined);
   await citizen.post("/api/auth/logout").expect(200);
   await citizen.get("/api/auth/me").expect(401);
 });

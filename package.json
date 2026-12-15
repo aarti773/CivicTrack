@@ -8,6 +8,7 @@
     "build": "npm run check && vite build client && tsc -p server",
     "test": "tsx --test server/tests.ts",
     "start": "node server/dist/server/index.js",
+    "admin": "tsx server/bootstrap.ts",
     "format": "prettier --write client/src server/*.ts"
   },
   "dependencies": {
