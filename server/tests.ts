@@ -1,14 +1,29 @@
 import sharp from "sharp";
-
+import { cleanImage } from "./images.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
 
+import { Issue } from "./issues.js";
+import { Photo } from "./images.js";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { app } from "./app.js";
 import { User } from "./models.js";
 process.env.JWT_SECRET = "a".repeat(40);
+test("Image conversion strips metadata and rejects mismatched MIME", async () => {
+  const buffer = await sharp({
+    create: { width: 12, height: 12, channels: 3, background: "red" },
+  })
+    .png()
+    .withMetadata()
+    .toBuffer();
+  const file = { buffer, mimetype: "image/png" } as Express.Multer.File;
+  const meta = await sharp(await cleanImage(file)).metadata();
+  assert.equal(meta.format, "jpeg");
+  assert.equal(meta.exif, undefined);
+  await assert.rejects(cleanImage({ ...file, mimetype: "image/jpeg" }));
+});
 test("CivicTrack integrated workflow", async (t) => {
   const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   t.after(async () => {
@@ -48,6 +63,39 @@ test("CivicTrack integrated workflow", async (t) => {
   assert.equal(me.role, "Citizen");
   assert.equal(me.password, undefined);
   await citizen.patch("/api/auth/me").send({ name: "Sam Lee" }).expect(200);
+  const data = {
+    category: "Roads",
+    severity: "High",
+    description: "Broken paving on corner",
+    ward: "12",
+    lng: 77,
+    lat: 20,
+    anonymous: true,
+    photos: [],
+  };
+  await citizen
+    .post("/api/complaints")
+    .send({ ...data, lat: 120 })
+    .expect(400);
+  await citizen
+    .post("/api/images")
+    .attach("photo", Buffer.from("invalid"), "image.png")
+    .expect(400);
+  const id = (await citizen.post("/api/complaints").send(data).expect(201)).body
+    .tracking;
+  const result = (await citizen.get("/api/complaints").expect(200)).body
+    .items[0];
+  assert.equal(result.tracking, id);
+  assert.deepEqual(result.location.coordinates, [77, 20]);
+  assert.equal(result.owner, undefined);
+  const other = request.agent(app),
+    second = { ...login, email: "other@example.org" };
+  await other
+    .post("/api/auth/register")
+    .send({ ...second, name: "Alex" })
+    .expect(201);
+  await other.post("/api/auth/login").send(second).expect(200);
+  assert.equal((await other.get("/api/complaints")).body.total, 0);
   await citizen.post("/api/auth/logout").expect(200);
   await citizen.get("/api/auth/me").expect(401);
 });
