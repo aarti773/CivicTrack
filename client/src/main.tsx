@@ -1,3 +1,4 @@
+import { Reports } from "./Reports";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { MapPinCheck, Moon, Sun } from "lucide-react";
@@ -90,7 +91,7 @@ function App() {
             <button>Save profile</button>
           </form>
         ) : user ? (
-          <h1>Welcome, {user.name}</h1>
+          <Reports user={user} />
         ) : (
           <div className="landing">
             <div>
