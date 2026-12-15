@@ -1,4 +1,4 @@
-import { scopeFor, Audit, atomic } from "./workflow.js";
+import { scopeFor, transition, Audit, atomic } from "./workflow.js";
 import { position } from "./issues.js";
 import { nearby, deadline } from "./operations.js";
 import { Router } from "express";
@@ -57,4 +57,7 @@ complaints.get("/", async (req, res) => {
     counts,
     overdue,
   });
+});
+complaints.post("/:tracking/actions", async (req, res) => {
+  res.json(await transition(res.locals.user, req.params.tracking, req.body));
 });

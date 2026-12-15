@@ -22,6 +22,35 @@ export const Audit = model(
 export const atomic = <T>(fn: () => Promise<T>) =>
   mongoose.connection.transaction(fn);
 export const objectId = z.string().regex(/^[a-f\d]{24}$/);
+const text = z.string().trim().min(3).max(1000);
+export const action = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("Merge"),
+      target: z.string().regex(/^CT-[0-9A-F]{8}$/),
+    })
+    .strict(),
+  z.object({ action: z.literal("Verify") }).strict(),
+  z
+    .object({
+      action: z.literal("Assign"),
+      department: objectId,
+      officer: objectId.optional(),
+    })
+    .strict(),
+  z.object({ action: z.literal("Start") }).strict(),
+  z
+    .object({
+      action: z.literal("Proof"),
+      remarks: text,
+      photos: z.array(z.string().uuid()).min(1).max(3),
+    })
+    .strict(),
+  z.object({ action: z.literal("Confirm") }).strict(),
+  z.object({ action: z.literal("Reopen"), remarks: text }).strict(),
+  z.object({ action: z.literal("Note"), remarks: text }).strict(),
+  z.object({ action: z.literal("Deadline"), due: z.iso.datetime() }).strict(),
+]);
 type Actor = InstanceType<typeof User>;
 export function scopeFor(u: Actor) {
   if (u.role === "Citizen") return { owner: u._id };
@@ -33,4 +62,142 @@ export function scopeFor(u: Actor) {
     };
   }
   return {};
+}
+export async function transition(u: Actor, tracking: string, input: unknown) {
+  const change = action.parse(input);
+  return atomic(async () => {
+    const issue = await Issue.findOne({ tracking, ...scopeFor(u) });
+    requireThat(issue, "Report unavailable", 404);
+    const citizen = ["Confirm", "Reopen"].includes(change.action);
+    requireThat(
+      citizen
+        ? u.role === "Citizen"
+        : ["Verify", "Assign", "Deadline", "Merge"].includes(change.action)
+          ? u.role === "Admin"
+          : u.role !== "Citizen",
+      "Access denied",
+      403,
+    );
+    const valid = (...allowed: string[]) =>
+      requireThat(
+        allowed.includes(issue.status),
+        "Action unavailable at this stage",
+        409,
+      );
+    const old = issue.status;
+    let detail = "";
+    switch (change.action) {
+      case "Merge": {
+        valid(...active);
+        requireThat(change.target !== tracking, "Choose another report");
+        const parent = await Issue.findOneAndUpdate(
+          {
+            tracking: change.target,
+            category: issue.category,
+            status: { $in: active },
+            createdAt: { $lt: issue.createdAt },
+            location: {
+              $geoWithin: {
+                $centerSphere: [issue.location!.coordinates, radius / 6371000],
+              },
+            },
+          },
+          { $inc: { __v: 1 } },
+        );
+        requireThat(
+          parent,
+          "Select an older active report in the same category within 150 m",
+        );
+        issue.mergedInto = change.target;
+        issue.status = "Merged";
+        detail = change.target;
+        break;
+      }
+      case "Verify":
+        valid("Reported");
+        issue.status = "Verified";
+        break;
+      case "Assign": {
+        valid("Verified", "Assigned", "In progress");
+        requireThat(
+          await Department.exists({ _id: change.department }),
+          "Unknown department",
+        );
+        if (change.officer)
+          requireThat(
+            await User.exists({
+              _id: change.officer,
+              role: "Officer",
+              department: change.department,
+              disabled: false,
+            }),
+            "Officer unavailable",
+          );
+        issue.set({
+          department: change.department,
+          officer: change.officer,
+          status: "Assigned",
+        });
+        detail = change.department + " " + (change.officer || "");
+        break;
+      }
+      case "Start":
+        valid("Assigned");
+        issue.status = "In progress";
+        break;
+      case "Proof":
+        valid("In progress");
+        await ownPhotos(change.photos, u.id);
+        issue.status = "Awaiting confirmation";
+        break;
+      case "Confirm":
+        valid("Awaiting confirmation");
+        issue.status = "Resolved";
+        issue.resolvedAt = new Date();
+        break;
+      case "Reopen":
+        valid("Awaiting confirmation");
+        issue.status = "In progress";
+        break;
+      case "Note":
+        issue.notes.push({ author: u._id, text: change.remarks });
+        break;
+      case "Deadline":
+        valid("Reported", "Verified", "Assigned", "In progress");
+        requireThat(
+          Date.parse(change.due) > Date.now(),
+          "Choose a future deadline",
+        );
+        detail = issue.due.toISOString() + " → " + change.due;
+        issue.due = new Date(change.due);
+        issue.escalated = false;
+        break;
+    }
+    if (old !== issue.status || change.action === "Assign")
+      issue.timeline.push({
+        status: issue.status,
+        remarks: "remarks" in change ? change.remarks : undefined,
+        photos: "photos" in change ? change.photos : [],
+      });
+    await issue.save();
+    if (change.action !== "Note") {
+      const message =
+        tracking +
+        " · " +
+        (change.action === "Deadline" ? "Deadline updated" : issue.status) +
+        (issue.mergedInto ? " into " + issue.mergedInto : "");
+      await notify(issue.owner, message);
+      if (change.action === "Assign" && issue.officer)
+        await notify(issue.officer, message);
+      for (const child of await Issue.find({ mergedInto: tracking }))
+        await notify(child.owner, message);
+    }
+    await Audit.create({
+      actor: issue.anonymous && citizen ? undefined : u._id,
+      target: tracking,
+      action: change.action,
+      detail,
+    });
+    return { status: issue.status };
+  });
 }

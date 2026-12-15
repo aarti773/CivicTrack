@@ -105,6 +105,19 @@ test("CivicTrack integrated workflow", async (t) => {
   await User.updateOne({ email: adminLogin.email }, { role: "Admin" });
   await admin.post("/api/auth/login").send(adminLogin).expect(200);
   await citizen.get("/api/admin/users").expect(403);
+  const change = (
+    agent: typeof citizen,
+    action: string,
+    data = {},
+    code = 200,
+  ) =>
+    agent
+      .post("/api/complaints/" + id + "/actions")
+      .send({ action, ...data })
+      .expect(code);
+  await change(citizen, "Verify", {}, 403);
+  await change(admin, "Start", {}, 409);
+  await change(admin, "Verify");
   const department = (
     await admin
       .post("/api/admin/departments")
@@ -112,13 +125,31 @@ test("CivicTrack integrated workflow", async (t) => {
       .expect(201)
   ).body._id;
   const officer = (await other.get("/api/auth/me")).body._id;
-
+  await change(admin, "Assign", { department, officer }, 400);
   await admin
     .patch("/api/admin/users/" + officer)
     .send({ department, disabled: false })
     .expect(200);
   await other.get("/api/auth/me").expect(401);
   await other.post("/api/auth/login").send(second).expect(200);
+  await change(other, "Start", {}, 404);
+  await change(admin, "Assign", { department, officer });
+  await change(other, "Start");
+  await change(other, "Note", { remarks: "Staff only" });
+  assert.equal(
+    (await citizen.get("/api/complaints")).body.items[0].notes,
+    undefined,
+  );
+  const key = crypto.randomUUID();
+  await change(other, "Proof", { photos: [key], remarks: "Fixed" }, 400);
+  await Photo.create({ key, owner: officer });
+  await change(other, "Proof", { photos: [key], remarks: "Fixed" });
+  await change(other, "Confirm", {}, 403);
+  await change(citizen, "Reopen", { remarks: "Still broken" });
+  await change(other, "Proof", { photos: [key], remarks: "Fixed again" });
+  await change(citizen, "Confirm");
+  await change(citizen, "Reopen", { remarks: "Again" }, 409);
+  assert.equal((await admin.get("/api/admin/audit")).body[0].action, "Confirm");
   const reportAudit = (await admin.get("/api/admin/audit")).body.find(
     (a: { action: string }) => a.action === "Report",
   );
