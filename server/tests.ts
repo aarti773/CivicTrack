@@ -178,6 +178,26 @@ test("CivicTrack integrated workflow", async (t) => {
   await change(citizen, "Confirm");
   await change(citizen, "Reopen", { remarks: "Again" }, 409);
   assert.equal((await admin.get("/api/admin/audit")).body[0].action, "Confirm");
+  const publicResult = (
+    await request(app).get("/api/public?ward=12").expect(200)
+  ).body;
+  assert.equal(publicResult.stats[0].resolved, 1);
+  assert.equal(publicResult.cells.length, 0);
+  assert.deepEqual(publicResult.wards, [{ _id: "12", count: 2 }]);
+  for (const value of [
+    login.email,
+    id,
+    data.description,
+    me._id,
+    key,
+    "Staff only",
+    "coordinates",
+    "owner",
+  ])
+    assert.ok(!JSON.stringify(publicResult).includes(value));
+  await request(app)
+    .get("/api/public?tracking=" + id)
+    .expect(400);
   const reportAudit = (await admin.get("/api/admin/audit")).body.find(
     (a: { action: string }) => a.action === "Report",
   );

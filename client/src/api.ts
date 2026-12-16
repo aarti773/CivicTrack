@@ -1,4 +1,6 @@
 import axios from "axios";
+export const isExpired = (e: unknown) =>
+  axios.isAxiosError(e) && e.response?.status === 401;
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "/api",
   withCredentials: true,
@@ -7,7 +9,10 @@ export const api = axios.create({
 api.interceptors.response.use(
   (r) => r,
   (e) => {
-    if (e.response?.status === 401 && !e.config?.url?.startsWith("/auth/"))
+    if (
+      isExpired(e) &&
+      !["/auth/login", "/auth/logout"].includes(e.config?.url)
+    )
       window.dispatchEvent(new Event("expired"));
     return Promise.reject(e);
   },

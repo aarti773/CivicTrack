@@ -2,9 +2,9 @@ import { Reports } from "./Reports";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { MapPinCheck, Moon, Sun } from "lucide-react";
-import { Account, api, failure, fields, toast } from "./api";
+import { isExpired, Account, api, failure, fields, toast } from "./api";
 import "./style.css";
-
+const Public = lazy(() => import("./Public"));
 function App() {
   const [user, set] = useState<Account | null>(),
     [page, go] = useState("Home"),
@@ -36,38 +36,72 @@ function App() {
   const register = page === "Register";
   return (
     <>
+      <a className="skip" href="#content">
+        Skip to content
+      </a>
       <header>
-        <nav>
+        <nav aria-label="Main navigation">
           <strong>
             <MapPinCheck /> CivicTrack
           </strong>
-          <button onClick={() => go("Home")}>Home</button>
+          <button
+            aria-current={page === "Home" ? "page" : undefined}
+            onClick={() => go("Home")}
+          >
+            {user
+              ? user.role === "Citizen"
+                ? "My reports"
+                : "Service desk"
+              : "Home"}
+          </button>
+          <button
+            aria-current={page === "Public" ? "page" : undefined}
+            onClick={() => go("Public")}
+          >
+            Public dashboard
+          </button>
           {user && (
             <>
-              <button onClick={() => go("Profile")}>Profile</button>
+              <button
+                aria-current={page === "Profile" ? "page" : undefined}
+                onClick={() => go("Profile")}
+              >
+                Profile
+              </button>
               <button
                 onClick={async () => {
                   try {
                     await api.post("/auth/logout");
                   } catch (e) {
-                    failure(e);
-                  } finally {
-                    set(null);
-                    go("Home");
+                    if (!isExpired(e)) {
+                      failure(e);
+                      return;
+                    }
                   }
+                  say("");
+                  set(null);
+                  go("Home");
                 }}
               >
                 Sign out
               </button>
             </>
           )}
-          <button aria-label="Switch theme" onClick={() => toggle(!dark)}>
+          <button
+            aria-pressed={dark}
+            aria-label="Switch theme"
+            onClick={() => toggle(!dark)}
+          >
             {dark ? <Sun /> : <Moon />}
           </button>
         </nav>
       </header>
-      <main>
-        {user === undefined ? (
+      <main id="content" tabIndex={-1}>
+        {page === "Public" ? (
+          <Suspense fallback="Loading…">
+            <Public />
+          </Suspense>
+        ) : user === undefined ? (
           "Loading…"
         ) : page === "Profile" && user ? (
           <form
@@ -96,10 +130,10 @@ function App() {
           <div className="landing">
             <div>
               <small>NEIGHBOURHOOD SERVICES</small>
-              <h1>A clearer path to a better street.</h1>
+              <h1>Report a local issue.</h1>
               <p>
-                Report local issues, follow repairs and confirm the work is
-                done.
+                Pin the location, follow the repair and check the result before
+                closing your report.
               </p>
             </div>
             <form
@@ -123,18 +157,30 @@ function App() {
               {register && (
                 <label>
                   Full name
-                  <input required name="name" minLength={2} />
+                  <input
+                    required
+                    autoComplete="name"
+                    name="name"
+                    minLength={2}
+                    maxLength={80}
+                  />
                 </label>
               )}
               <label>
                 Email
-                <input required name="email" type="email" />
+                <input
+                  required
+                  name="email"
+                  autoComplete="username"
+                  type="email"
+                />
               </label>
               <label>
                 Password
                 <input
                   required
                   type="password"
+                  autoComplete={register ? "new-password" : "current-password"}
                   name="password"
                   minLength={10}
                   placeholder="At least 10 characters"

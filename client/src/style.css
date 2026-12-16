@@ -1,19 +1,92 @@
 @import "tailwindcss";
 :root {
-  --bg: #f1f5f4;
-  --paper: white;
-  --line: #d6e1de;
-  --ink: #123539;
-  --accent: #096958;
+  --bg: #f6f3eb;
+  --paper: #fffefa;
+  --line: #d6d2c8;
+  --field: #ffffff;
+  --field-border: #898a8d;
+  --ink: #192b43;
+  --accent: #284e7a;
+  --rust: #a43c20;
+  --action: #a43c20;
+  --action-hover: #822f18;
+  --on-action: #fffefa;
+  --chart-blue: #365e8a;
+  --chart-gold: #826119;
+  --focus: #2262ab;
   color-scheme: light;
 }
 .dark {
-  --bg: #0e2025;
-  --paper: #193036;
-  --line: #395359;
-  --ink: #edfafa;
-  --accent: #68dfc7;
+  --bg: #141b25;
+  --paper: #202b3a;
+  --line: #414e60;
+  --field: #17202d;
+  --field-border: #78889c;
+  --ink: #f6f2e9;
+  --accent: #afcbed;
+  --rust: #ffa989;
+  --action: #f8a684;
+  --action-hover: #ffc0a4;
+  --on-action: #1b2431;
+  --chart-blue: #91b9e6;
+  --chart-gold: #e7ca75;
+  --focus: #f6c566;
   color-scheme: dark;
+}
+summary {
+  cursor: pointer;
+  font-weight: 620;
+  padding: 0.6rem 0;
+  color: var(--accent);
+}
+details + details {
+  border-top: 1px solid var(--line);
+}
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+progress,
+input {
+  accent-color: var(--accent);
+}
+progress {
+  appearance: none;
+  height: 0.65rem;
+  border: 0;
+  background: var(--line);
+}
+progress::-webkit-progress-bar {
+  background: var(--line);
+}
+progress::-webkit-progress-value {
+  background: var(--chart-blue);
+}
+progress::-moz-progress-bar {
+  background: var(--chart-blue);
+}
+article {
+  border-left: 5px solid var(--accent);
+}
+article > p {
+  margin: 0.55rem 0;
+  white-space: pre-wrap;
+}
+.landing > div {
+  padding: 2rem 0;
+}
+.landing p {
+  max-width: 38ch;
+  font-size: 1.15rem;
+}
+.landing form {
+  box-shadow: 0 5px 18px #192b430a;
+}
+.landing form button {
+  width: 100%;
+}
+nav button:hover {
+  text-decoration: underline;
 }
 body {
   background: var(--bg);
@@ -39,7 +112,29 @@ strong {
   font-size: 1.3rem;
   color: var(--accent);
 }
-header,
+header {
+  background: #192b43;
+  border-bottom: 3px solid #c55935;
+  --accent: #fffaf0;
+  --focus: #ffca83;
+}
+.dark header {
+  background: #101722;
+}
+nav strong svg {
+  color: #ffab85;
+}
+nav button:hover {
+  background: #304766;
+}
+summary:hover,
+.link:hover {
+  color: var(--rust);
+}
+::selection {
+  background: #f6cfad;
+  color: #192b43;
+}
 form,
 article,
 section {
@@ -49,7 +144,7 @@ section {
 form,
 article,
 section {
-  border-radius: 18px;
+  border-radius: 8px;
   padding: clamp(16px, 3vw, 32px);
   margin: 1rem 0;
   overflow-wrap: anywhere;
@@ -57,18 +152,21 @@ section {
 button,
 .button,
 aside {
-  background: #086453;
-  color: white;
+  background: var(--action);
+  color: var(--on-action);
   padding: 0.65rem 1rem;
-  border-radius: 10px;
+  border-radius: 6px;
   font-weight: 600;
   cursor: pointer;
+  min-height: 42px;
 }
-button:hover {
-  filter: brightness(1.2);
+button:where(:hover:not(:disabled)) {
+  background: var(--action-hover);
 }
 button:disabled {
-  opacity: 0.6;
+  background: var(--line);
+  color: var(--ink);
+  cursor: default;
 }
 nav button,
 .link {
@@ -76,7 +174,6 @@ nav button,
   color: var(--accent);
   padding: 0.5rem;
 }
-nav button:hover,
 .link:hover {
   background: var(--bg);
 }
@@ -86,10 +183,10 @@ select {
   width: 100%;
   min-width: 0;
   display: block;
-  background: var(--bg);
-  border: 1px solid var(--line);
+  background: var(--field);
+  border: 1px solid var(--field-border);
   padding: 0.7rem;
-  border-radius: 9px;
+  border-radius: 5px;
   margin: 0.25rem 0 1rem;
   font-weight: 400;
 }
@@ -124,7 +221,7 @@ h1 {
   font-size: clamp(2rem, 4vw, 3.5rem);
 }
 .landing h1 {
-  font-size: clamp(3rem, 6vw, 5.5rem);
+  font-size: clamp(2.6rem, 5vw, 4.5rem);
 }
 h2 {
   font-size: 1.55rem;
@@ -133,23 +230,163 @@ h3 {
   font-size: 1.15rem;
 }
 small {
-  color: var(--accent);
+  color: var(--rust);
   font-weight: 700;
   letter-spacing: 0.06em;
 }
 aside {
+  background: var(--ink);
+  color: var(--paper);
   position: fixed;
   bottom: 20px;
   left: 5%;
   max-width: 90%;
   z-index: 2000;
 }
+.map-count {
+  background: #284e7a;
+  color: #fff;
+  border: 2px solid white;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #192b4333;
+}
+.skip {
+  position: absolute;
+  top: -5rem;
+  background: var(--paper);
+  padding: 0.6rem;
+  z-index: 3000;
+}
+.skip:focus {
+  top: 0.4rem;
+  left: 0.5rem;
+}
+nav button[aria-current] {
+  text-decoration: underline;
+  text-underline-offset: 0.4rem;
+  text-decoration-color: #ffab85;
+}
+.page-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+.totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  border-block: 1px solid var(--line);
+  margin: 1rem 0;
+}
+.totals section {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0.85rem 0.5rem;
+  margin: 0;
+  font-size: 0.92rem;
+}
+.totals h2 {
+  font-variant-numeric: tabular-nums;
+  margin: 0.35rem 0 0;
+  font-size: 1.8rem;
+}
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  align-items: end;
+  gap: 0.75rem;
+}
+.filters input,
+.filters select {
+  margin-bottom: 0;
+}
+.filters button {
+  min-height: 49px;
+}
+form.row > label,
+.grid2 > * {
+  min-width: 0;
+}
+form.row > label {
+  flex: 1 1 145px;
+}
+summary {
+  min-height: 44px;
+}
+article > small {
+  font-variant-numeric: tabular-nums;
+}
+article > h2 {
+  margin: 0.4rem 0;
+  font-size: 1.3rem;
+}
+article > details {
+  margin-top: 0.25rem;
+}
+article > details > form {
+  padding: 1rem;
+  margin: 0 0 0.75rem;
+  background: var(--bg);
+}
+button:disabled {
+  opacity: 0.75;
+}
 @media (max-width: 760px) {
+  nav {
+    gap: 0.15rem;
+    padding: 0.5rem 0;
+  }
+  nav button {
+    font-size: 0.9rem;
+    padding: 0.4rem;
+  }
+  nav strong {
+    order: -2;
+    flex: 1;
+  }
+  nav button[aria-label="Switch theme"] {
+    order: -1;
+  }
+  nav::after {
+    content: "";
+    flex-basis: 100%;
+    order: -1;
+  }
+  .totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  form.row > label {
+    flex-basis: 100%;
+  }
+  article,
+  form,
+  section {
+    padding: 1rem;
+  }
+  .landing {
+    min-height: auto;
+  }
+  .landing h1 {
+    font-size: 2.5rem;
+  }
+  .landing > div {
+    padding: 0.5rem 0;
+  }
+  .landing p {
+    font-size: 1rem;
+  }
+
   .landing,
   .grid2 {
     display: block;
   }
-  nav strong {
-    width: 100%;
+  .row button {
+    max-width: 100%;
   }
 }
