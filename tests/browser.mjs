@@ -64,7 +64,17 @@ try {
   await page.getByLabel("Full name").fill("Browser Tester");
   await page.getByLabel("Email").fill("test@example.org");
   const citizenPassword = randomBytes(16).toString("hex");
-  await page.getByLabel("Password").fill(citizenPassword);
+  const fillPassword = async (value, label = "Password") => {
+    const field = page.getByLabel(label, { exact: true });
+    await field.fill(value);
+    assert.equal(await field.getAttribute("type"), "password");
+    await click("Show password");
+    assert.equal(await field.getAttribute("type"), "text");
+    await click("Hide password");
+    assert.equal(await field.getAttribute("type"), "password");
+    assert.ok((await field.inputValue()) === value);
+  };
+  await fillPassword(citizenPassword);
   await click("Register");
   await page.setViewportSize({ width: 360, height: 800 });
   await click("Profile");
@@ -79,7 +89,23 @@ try {
   await click("Verify email");
   await click("Turn on email updates");
   await page.getByRole("button", { name: "Turn off email updates" }).waitFor();
+  await page.route(
+    "**/api/notifications/following",
+    (r) => r.fulfill({ status: 503, json: { error: "Simulated outage" } }),
+    { times: 1 },
+  );
   await click("My reports");
+  await page.getByText("Nearby issue alerts").click();
+  await click("Retry");
+  await page.getByLabel("Ward to follow").waitFor();
+  await page.getByText("Nearby issue alerts").click();
+  await page.getByText("Find reports").click();
+  await page.locator(".filters input[name=ward]").fill("99");
+  await click("Filter");
+  await page
+    .getByText("No reports match your filters.", { exact: false })
+    .waitFor();
+  await page.getByText("Find reports").click();
   await page.setViewportSize({ width: 1366, height: 860 });
   await page.getByText("Nearby issue alerts").click();
   await page.getByLabel("Ward to follow").fill("14");
@@ -107,7 +133,9 @@ try {
   await click("Submit report");
   await page.getByText("Street has a deep pothole").waitFor();
   await page.waitForFunction(
-    () => document.querySelector("article img")?.naturalWidth > 0,
+    () =>
+      document.querySelector('article img[alt="Issue evidence"]')
+        ?.naturalWidth > 0,
   );
   await page.getByText(/Priority · High.*50\/100/).waitFor();
   await page.getByText("Location and history").click();
@@ -149,15 +177,38 @@ try {
   });
   assert.equal(result.status(), 201);
   await User.updateOne({ email }, { role: "Admin" });
+  const officerEmail = "officer@example.org";
+  const officerPassword = randomBytes(16).toString("hex");
+  const officerAccount = await page.request.post(base + "/api/auth/register", {
+    data: {
+      email: officerEmail,
+      name: "Test Officer",
+      password: officerPassword,
+    },
+  });
+  assert.equal(officerAccount.status(), 201);
   await click("Home");
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await fillPassword("incorrect-test-password");
+  await click("Sign in");
+  await page
+    .getByRole("alert")
+    .filter({ hasText: "Invalid credentials" })
+    .waitFor();
+  await fillPassword(password);
   await click("Sign in");
   await page.getByRole("heading", { name: "Service desk" }).waitFor();
   await page.getByText("Departments and accounts").click();
   await page.getByLabel("New department").fill("Road Maintenance");
   await click("Create department");
   await page.getByText("Department created").waitFor();
+  const officerRow = page
+    .locator(".account-access")
+    .filter({ hasText: officerEmail });
+  await officerRow.locator("select").selectOption({ index: 1 });
+  await officerRow.getByRole("button", { name: "Save access" }).click();
+  await page.getByText("Account updated").waitFor();
+  await officerRow.getByText(/Officer reference/).waitFor();
   await page.getByText("Departments and accounts").click();
   await page.getByText("Service areas and routing").click();
   const area = page
@@ -187,23 +238,51 @@ try {
   await page
     .locator("select[name=department]:visible")
     .selectOption({ index: 1 });
+  await page.locator("select[name=officer]:visible").selectOption({ index: 1 });
   await click("Assign");
-  await page
-    .getByText(/CT-.*Assigned/)
-    .first()
-    .waitFor();
+  await page.locator("article small").filter({ hasText: "Assigned" }).waitFor();
+  await page.locator("article summary").filter({ hasText: "Assign" }).click();
+  assert.equal(await page.getByLabel("Assigned ward").inputValue(), "14");
+  assert.ok(
+    await page.locator("article select[name=officer]:visible").inputValue(),
+  );
+  await page.reload();
+  await page.locator("article small").filter({ hasText: "Assigned" }).waitFor();
+  const assignment = page
+    .locator("article summary")
+    .filter({ hasText: "Assign" });
+  await assignment.click();
+  assert.equal(await page.getByLabel("Assigned ward").inputValue(), "14");
+  const assignedOfficer = page.locator("article select[name=officer]");
+  await assignedOfficer.locator("option").nth(1).waitFor({ state: "attached" });
+  assert.ok(await assignedOfficer.inputValue());
+  await assignment.click();
   await page.getByText("Department performance").click();
   await page.getByRole("cell", { name: "Road Maintenance" }).waitFor();
   await page.locator("input[name=ward]:visible").fill("99");
   await click("Apply filters");
   await page.getByText("No assigned reports match.").waitFor();
+  await click("Clear filters");
+  await page.getByRole("cell", { name: "Road Maintenance" }).waitFor();
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.waitForFunction(() => {
+    const chart = document.querySelector(".recharts-wrapper");
+    return chart && chart.getBoundingClientRect().width <= innerWidth;
+  });
+  await fits();
+  assert.ok(
+    await page
+      .locator(".metrics-table")
+      .evaluate((table) => table.scrollWidth <= table.clientWidth + 1),
+  );
+  await page.setViewportSize({ width: 1366, height: 900 });
   await page.getByText("Department performance").click();
   const summary = (label) =>
     page.locator("article summary").filter({ hasText: label }).click();
   const login = async (user, pass) => {
     await click("Sign out");
     await page.getByLabel("Email").fill(user);
-    await page.getByLabel("Password").fill(pass);
+    await page.getByLabel("Password", { exact: true }).fill(pass);
     await click("Sign in");
     await page.locator("article").waitFor();
   };
@@ -217,10 +296,17 @@ try {
       .filter({ hasText: "Awaiting confirmation" })
       .waitFor();
   };
+  await login(officerEmail, officerPassword);
+  assert.equal(await page.getByText("Departments and accounts").count(), 0);
+  await summary("Note");
+  await page.locator("textarea:visible").fill("Internal inspection notes");
+  await click("Note");
+  await page.getByText(/Internal inspection notes/).waitFor();
   await summary("Start");
   await click("Start");
   await provideProof();
   await login("test@example.org", citizenPassword);
+  assert.equal(await page.getByText(/Internal inspection notes/).count(), 0);
   await summary("Location and history");
   await page.waitForFunction(
     () =>
@@ -252,12 +338,12 @@ try {
   await click("Send reset code");
   await page.getByLabel("One-time code").fill(await latestCode());
   const replacement = randomBytes(16).toString("hex");
-  await page.getByLabel("New password").fill(replacement);
+  await fillPassword(replacement, "New password");
   await fits();
   await click("Save new password");
   await page.getByRole("heading", { name: "Sign in" }).waitFor();
   await page.getByLabel("Email").fill("test@example.org");
-  await page.getByLabel("Password").fill(replacement);
+  await page.getByLabel("Password", { exact: true }).fill(replacement);
   await click("Sign in");
   await page.getByRole("button", { name: "My reports" }).waitFor();
   console.log(

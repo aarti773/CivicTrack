@@ -30,14 +30,16 @@ export type Account = {
 };
 export const toast = (message: string) =>
   window.dispatchEvent(new CustomEvent("toast", { detail: message }));
+export function errorMessage(e: unknown): string {
+  if (axios.isAxiosError(e)) {
+    if (!e.response)
+      return "Cannot reach CivicTrack. Check your connection and try again.";
+    return e.response.data?.error || e.message;
+  }
+  return e instanceof Error ? e.message : "Please try again";
+}
 export function failure(e: unknown) {
-  toast(
-    axios.isAxiosError(e)
-      ? e.response?.data?.error || e.message
-      : e instanceof Error
-        ? e.message
-        : "Please try again",
-  );
+  toast(errorMessage(e));
 }
 export function fields(form: HTMLFormElement) {
   return Object.fromEntries(new FormData(form));

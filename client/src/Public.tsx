@@ -78,6 +78,9 @@ export default function Public() {
         <Picker name="category" options={categories} empty="All" />
         <Picker name="status" options={states} empty="All" />
         <button>Apply</button>
+        <button type="reset" className="link" onClick={() => apply({})}>
+          Clear filters
+        </button>
       </form>
       {error ? (
         "Unable to load statistics."

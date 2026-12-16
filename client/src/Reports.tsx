@@ -4,7 +4,7 @@ import { Submit } from "./ReportForm";
 import { Photos, Picker } from "./ReportFields";
 import { Following } from "./Following";
 import { Inbox, Rules } from "./Inbox";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Actions, Staff, Unit } from "./Staff";
 import {
   categories,
@@ -16,6 +16,8 @@ import {
 import { api, fields, failure, toast, Account } from "./api";
 import { MapView, Point } from "./Map";
 export type Issue = {
+  department?: string;
+  officer?: string;
   priority: {
     score: number;
     level: string;
@@ -60,6 +62,7 @@ export type Issue = {
   mergedInto?: string;
 };
 export function Reports({ user }: { user: Account }) {
+  const searchForm = useRef<HTMLFormElement>(null);
   const [creating, create] = useState(false),
     [list, set] = useState<Issue[]>(),
     [loadError, setLoadError] = useState(false),
@@ -87,6 +90,11 @@ export function Reports({ user }: { user: Account }) {
       .get("/complaints", { params: { page, ...params } })
       .then((r) => {
         if (live) {
+          const lastPage = Math.max(1, Math.ceil(r.data.total / 10));
+          if (page > lastPage) {
+            go(lastPage);
+            return;
+          }
           set(r.data.items);
           count(r.data.total);
           summary({
@@ -154,7 +162,12 @@ export function Reports({ user }: { user: Account }) {
       <details>
         <summary>Find reports</summary>
         <form
+          ref={searchForm}
           className="filters"
+          onReset={() => {
+            go(1);
+            filter({});
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             go(1);
@@ -167,7 +180,12 @@ export function Reports({ user }: { user: Account }) {
         >
           <label>
             Tracking ID
-            <input name="tracking" />
+            <input
+              name="tracking"
+              pattern="[Cc][Tt]-[a-fA-F0-9]{8}"
+              placeholder="CT-1234ABCD"
+              title="CT- followed by eight hexadecimal characters"
+            />
           </label>
           <label>
             Ward
@@ -177,13 +195,16 @@ export function Reports({ user }: { user: Account }) {
           <Picker name="status" options={states} empty="All" />
           <Picker name="sort" options={["newest", "oldest"]} />
           <button>Filter</button>
+          <button type="reset" className="link">
+            Clear filters
+          </button>
         </form>
       </details>
       {creating && (
         <Submit
           done={() => {
             create(false);
-            go(1);
+            searchForm.current?.reset();
             reload();
           }}
         />
@@ -195,19 +216,37 @@ export function Reports({ user }: { user: Account }) {
       ) : !list ? (
         " Loading…"
       ) : !list.length ? (
-        <section>No reports found.</section>
+        <section>
+          {Object.keys(params).length ? (
+            <>
+              No reports match your filters.{" "}
+              <button
+                className="link"
+                onClick={() => searchForm.current?.reset()}
+              >
+                Show all reports
+              </button>
+            </>
+          ) : user.role === "Citizen" ? (
+            "No reports yet. Select + Report issue to submit your first report."
+          ) : (
+            "No reports available."
+          )}
+        </section>
       ) : (
         list.map((item) => (
           <article key={item.tracking}>
             <small>
               {item.tracking} · {item.status}
             </small>
-            {item.status === "Awaiting confirmation" && (
-              <p>
-                Review the latest photo and remarks in the history before
-                confirming.
-              </p>
-            )}
+            {user.role === "Citizen" &&
+              item.status === "Awaiting confirmation" &&
+              !item.appeals?.some((a) => a.decision === "Pending") && (
+                <p>
+                  Review the latest photo and remarks in the history before
+                  confirming.
+                </p>
+              )}
             <h2>
               {item.category} · Ward {item.ward}
             </h2>
@@ -265,7 +304,8 @@ export function Reports({ user }: { user: Account }) {
                     (Date.parse(item.due) < Date.now()
                       ? "overdue"
                       : "remaining")}{" "}
-              · {item.escalations.length} escalations
+              · {item.escalations.length}{" "}
+              {item.escalations.length === 1 ? "escalation" : "escalations"}
             </p>
             <Photos ids={item.photos} />
             <details>
@@ -291,19 +331,27 @@ export function Reports({ user }: { user: Account }) {
                 </div>
               ))}
             </details>
-            <Actions item={item} user={user} units={units} reload={reload} />
+            <Actions
+              key={revision}
+              item={item}
+              user={user}
+              units={units}
+              reload={reload}
+            />
           </article>
         ))
       )}
-      <div className="row">
-        <button disabled={page === 1} onClick={() => go(page - 1)}>
-          Previous
-        </button>
-        {total} {total === 1 ? "report" : "reports"}
-        <button disabled={page * 10 >= total} onClick={() => go(page + 1)}>
-          Next
-        </button>
-      </div>
+      {list && total > 10 && (
+        <div className="row">
+          <button disabled={page === 1} onClick={() => go(page - 1)}>
+            Previous
+          </button>
+          Page {page} of {Math.ceil(total / 10)} · {total} reports
+          <button disabled={page * 10 >= total} onClick={() => go(page + 1)}>
+            Next
+          </button>
+        </div>
+      )}
     </>
   );
 }

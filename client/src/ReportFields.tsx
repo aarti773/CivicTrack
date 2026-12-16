@@ -43,8 +43,8 @@ export function Picker({
   empty?: string;
 }) {
   return (
-    <label className="capitalize">
-      {name}
+    <label>
+      {name.charAt(0).toUpperCase() + name.slice(1)}
       <select name={name}>
         {empty && <option value="">{empty}</option>}
         {options.map((x) => (

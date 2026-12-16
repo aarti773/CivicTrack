@@ -17,6 +17,7 @@ export function Staff({
   refresh: () => void;
 }) {
   const [users, set] = useState<Account[]>([]),
+    [totalUsers, countUsers] = useState(0),
     [page, go] = useState(1),
     [email, search] = useState(""),
     [version, update] = useState(0),
@@ -31,10 +32,21 @@ export function Staff({
     >([]),
     [auditPage, move] = useState(1);
   useEffect(() => {
+    let current = true;
     api
       .get("/admin/users", { params: { page, email: email || undefined } })
-      .then((r) => set(r.data.users))
-      .catch(failure);
+      .then((r) => {
+        if (current) {
+          set(r.data.users);
+          countUsers(r.data.total);
+        }
+      })
+      .catch((e) => {
+        if (current) failure(e);
+      });
+    return () => {
+      current = false;
+    };
   }, [page, email, version]);
   useEffect(() => {
     api
@@ -81,6 +93,7 @@ export function Staff({
         </form>
         {users.map((u) => (
           <form
+            className="account-access"
             key={u._id + version}
             onSubmit={async (e) => {
               e.preventDefault();
@@ -99,9 +112,11 @@ export function Staff({
             }}
           >
             <b>
-              {u.name} · {u.email} ·{" "}
-              {u.verified ? "Email verified" : "Email unverified"}
+              {u.name} · {u.role}
             </b>
+            <p>
+              {u.email} · {u.verified ? "Email verified" : "Email unverified"}
+            </p>
             {u.role !== "Admin" && (
               <>
                 {u.role === "Officer" && (
@@ -109,7 +124,15 @@ export function Staff({
                 )}
                 <label>
                   Role and department
-                  <select name="department" defaultValue={u.department}>
+                  <select
+                    key={units.length}
+                    name="department"
+                    defaultValue={u.department ?? ""}
+                    disabled={
+                      !!u.department &&
+                      !units.some((d) => d._id === u.department)
+                    }
+                  >
                     <option value="">Citizen</option>
                     {units.map((d) => (
                       <option key={d._id} value={d._id}>
@@ -126,17 +149,31 @@ export function Staff({
                   />{" "}
                   Disable account{" "}
                 </label>
-                <button>Save access</button>
+                <button
+                  disabled={
+                    !!u.department && !units.some((d) => d._id === u.department)
+                  }
+                >
+                  Save access
+                </button>
               </>
             )}
           </form>
         ))}
-        <button disabled={page === 1} onClick={() => go(page - 1)}>
-          Previous
-        </button>{" "}
-        <button disabled={users.length < 20} onClick={() => go(page + 1)}>
-          Next
-        </button>
+        {email && !users.length && <p>No matching account.</p>}
+        {totalUsers > 20 && (
+          <>
+            <button disabled={page === 1} onClick={() => go(page - 1)}>
+              Previous
+            </button>{" "}
+            <button
+              disabled={page * 20 >= totalUsers}
+              onClick={() => go(page + 1)}
+            >
+              Next
+            </button>
+          </>
+        )}
       </details>
       <details
         onToggle={(e) => {
@@ -176,7 +213,7 @@ export function Actions({
     s = item.status;
   const [busy, wait] = useState(false);
   const [department, chooseDepartment] = useState(
-    item.routing?.department ?? "",
+    item.department ?? item.routing?.department ?? "",
   );
   const officers =
     units.find((unit) => unit._id === department)?.officers ?? [];
@@ -284,7 +321,11 @@ export function Actions({
                     name="ward"
                     required
                     pattern="[0-9]{1,4}"
-                    defaultValue={item.routing?.ward ?? item.ward}
+                    defaultValue={
+                      item.department
+                        ? item.ward
+                        : (item.routing?.ward ?? item.ward)
+                    }
                   />
                 </label>
                 <label>
@@ -299,7 +340,7 @@ export function Actions({
                     <option value="">Select department</option>
                     {units.map((d) => (
                       <option key={d._id} value={d._id}>
-                        {d.name}
+                        {d.name} · {d.workload} active
                       </option>
                     ))}
                   </select>
@@ -307,8 +348,11 @@ export function Actions({
                 <label>
                   Officer (optional)
                   <select
-                    key={department}
+                    key={department + ":" + officers.length}
                     name="officer"
+                    defaultValue={
+                      department === item.department ? (item.officer ?? "") : ""
+                    }
                     disabled={!department}
                   >
                     <option value="">Department queue</option>

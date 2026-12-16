@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PasswordField } from "./PasswordField";
 import { Account, api, fields, failure, toast } from "./api";
 function Code() {
   return (
@@ -10,7 +11,7 @@ function Code() {
         required
         pattern="[a-f0-9]{32}"
         maxLength={32}
-        placeholder="32 characters from your email"
+        placeholder="Paste 32-character code"
       />
     </label>
   );
@@ -131,17 +132,7 @@ export function Recovery({ back }: { back: () => void }) {
             inbox. The code expires in 15 minutes.
           </p>
           <Code />
-          <label>
-            New password
-            <input
-              name="password"
-              type="password"
-              autoComplete="new-password"
-              minLength={10}
-              required
-              placeholder="At least 10 characters"
-            />
-          </label>
+          <PasswordField label="New password" creating />
         </>
       )}
       <button disabled={busy}>

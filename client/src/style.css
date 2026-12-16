@@ -113,8 +113,96 @@ input[autocomplete="one-time-code"] {
 .landing form button {
   width: 100%;
 }
+.password-field {
+  position: relative;
+  margin: 0.25rem 0 1rem;
+}
+.password-field input {
+  margin: 0;
+  padding-right: 3.25rem;
+}
+.password-field input::-ms-reveal {
+  display: none;
+}
+form .password-field button[type="button"] {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: transparent;
+  padding: 0;
+}
+form .password-field button[type="button"]:hover {
+  background: var(--bg);
+}
+.landing .auth-error {
+  color: var(--rust);
+  font-size: 0.95rem;
+  margin-bottom: 1rem;
+}
 nav button:hover {
   text-decoration: underline;
+}
+.account-access label {
+  display: block;
+  margin: 0.75rem 0;
+}
+.account-access p {
+  margin-top: 0.25rem;
+}
+input::placeholder {
+  color: var(--ink);
+  opacity: 0.72;
+}
+input[type="file"]::file-selector-button {
+  color: var(--accent);
+  background: var(--bg);
+  font-weight: 600;
+  padding: 0.25rem 0.5rem;
+  margin-right: 0.5rem;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.metrics-table {
+  margin: 1rem 0;
+  font-variant-numeric: tabular-nums;
+}
+.metrics-table tr {
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  .metrics-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    display: block;
+    width: 1px;
+    height: 1px;
+  }
+  .metrics-table,
+  .metrics-table tbody,
+  .metrics-table tr {
+    display: block;
+  }
+  .metrics-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.25rem 0;
+  }
+  .metrics-table td:first-child {
+    font-weight: 700;
+    padding-top: 0.85rem;
+  }
+  .metrics-table td:not(:first-child)::before {
+    content: attr(data-label);
+    color: var(--accent);
+  }
 }
 body {
   background: var(--bg);
@@ -379,6 +467,9 @@ button:disabled {
     flex: 1;
   }
   nav button[aria-label="Switch theme"] {
+    order: -1;
+  }
+  nav .sign-out {
     order: -1;
   }
   nav::after {

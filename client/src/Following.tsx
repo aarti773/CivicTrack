@@ -4,6 +4,8 @@ import { api, failure, toast } from "./api";
 export function Following() {
   const [ward, set] = useState(""),
     [point, locate] = useState<Point>(),
+    [failed, fail] = useState(false),
+    [attempt, retry] = useState(0),
     [busy, wait] = useState(true);
   useEffect(() => {
     api
@@ -13,11 +15,25 @@ export function Following() {
         if (data.point) locate([data.point.lat, data.point.lng]);
         wait(false);
       })
-      .catch(failure);
-  }, []);
+      .catch(() => fail(true));
+  }, [attempt]);
   return (
     <details>
       <summary>Nearby issue alerts</summary>
+      {failed && (
+        <p role="alert">
+          Could not load alert preferences.{" "}
+          <button
+            className="link"
+            onClick={() => {
+              fail(false);
+              retry((n) => n + 1);
+            }}
+          >
+            Retry
+          </button>
+        </p>
+      )}
       <form
         onSubmit={async (e) => {
           e.preventDefault();

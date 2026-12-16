@@ -172,6 +172,15 @@ export function ServiceAreas({
     </details>
   );
 }
+const columns = [
+  "Department",
+  "Pending",
+  "Overdue",
+  "Reopened",
+  "Resolved",
+  "Mean resolution",
+  "SLA compliance",
+];
 export function Performance({
   units,
   revision,
@@ -231,6 +240,9 @@ export function Performance({
           <input name="to" type="date" />
         </label>
         <button>Apply filters</button>
+        <button type="reset" className="link" onClick={() => apply({})}>
+          Clear filters
+        </button>
       </form>
       {open &&
         (failed ? (
@@ -299,18 +311,10 @@ export function Performance({
               ))}
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left">
+              <table className="metrics-table w-full text-left">
                 <thead>
                   <tr>
-                    {[
-                      "Department",
-                      "Pending",
-                      "Overdue",
-                      "Reopened",
-                      "Resolved",
-                      "Mean resolution",
-                      "SLA compliance",
-                    ].map((h) => (
+                    {columns.map((h) => (
                       <th className="p-2" key={h}>
                         {h}
                       </th>
@@ -336,7 +340,7 @@ export function Performance({
                             r.resolved +
                             ")",
                       ].map((v, i) => (
-                        <td className="p-2" key={i}>
+                        <td data-label={columns[i]} className="p-2" key={i}>
                           {v}
                         </td>
                       ))}

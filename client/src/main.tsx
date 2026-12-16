@@ -3,7 +3,16 @@ import { Reports } from "./Reports";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { MapPinCheck, Moon, Sun } from "lucide-react";
-import { isExpired, Account, api, failure, fields, toast } from "./api";
+import {
+  isExpired,
+  Account,
+  api,
+  errorMessage,
+  failure,
+  fields,
+  toast,
+} from "./api";
+import { PasswordField } from "./PasswordField";
 import "./style.css";
 const Public = lazy(() => import("./Public"));
 function App() {
@@ -11,7 +20,11 @@ function App() {
     [page, go] = useState("Home"),
     [dark, toggle] = useState(localStorage.theme === "dark"),
     [busy, wait] = useState(false),
+    [authError, setAuthError] = useState(""),
     [message, say] = useState("");
+  useEffect(() => {
+    setAuthError("");
+  }, [page]);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.theme = dark ? "dark" : "light";
@@ -71,6 +84,7 @@ function App() {
                 Profile
               </button>
               <button
+                className="sign-out"
                 onClick={async () => {
                   try {
                     await api.post("/auth/logout");
@@ -147,9 +161,12 @@ function App() {
               </p>
             </div>
             <form
+              key={page}
+              onInput={() => setAuthError("")}
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (busy) return;
+                setAuthError("");
                 wait(true);
                 const data = fields(e.currentTarget);
                 try {
@@ -161,7 +178,7 @@ function App() {
                   set((await api.get("/auth/me")).data);
                   go("Home");
                 } catch (e) {
-                  failure(e);
+                  setAuthError(errorMessage(e));
                 } finally {
                   wait(false);
                 }
@@ -189,17 +206,12 @@ function App() {
                   type="email"
                 />
               </label>
-              <label>
-                Password
-                <input
-                  required
-                  type="password"
-                  autoComplete={register ? "new-password" : "current-password"}
-                  name="password"
-                  minLength={10}
-                  placeholder="At least 10 characters"
-                />
-              </label>
+              <PasswordField creating={register} />
+              {authError && (
+                <p className="auth-error" role="alert">
+                  {authError}
+                </p>
+              )}
               <button disabled={busy}>
                 {busy ? "Please wait…" : register ? "Register" : "Sign in"}
               </button>
