@@ -70,6 +70,13 @@ test("CivicTrack integrated workflow", async (t) => {
   process.env.NODE_ENV = "test";
   await request(handler).get("/api/public?path=public&ward=14").expect(200);
   await request(handler).get("/api/public?path=public&extra=1").expect(400);
+  const deployed: typeof handler = (req, res) => {
+    const params = new URL(req.url!, "https://example.org").searchParams;
+    Object.assign(req, { query: { ...Object.fromEntries(params), path: "public" } });
+    return handler(req, res);
+  };
+  await request(deployed).get("/api/public").expect(200);
+  await request(deployed).get("/api/public?extra=1").expect(400);
   await request(app).get("/api/ready").expect(200);
   app.locals.temporaryPhotos = true;
   const citizen = request.agent(handler);

@@ -20,14 +20,16 @@ export default async function handler(
     res.end(JSON.stringify({ error: "Service unavailable" }));
     return;
   }
-  // Vercel appends the :path* rewrite capture to the original query.
+  // The runtime may already have parsed the rewrite capture into req.query.
+  const query = (req as IncomingMessage & { query?: Record<string, unknown> })
+    .query;
+  if (query) delete query.path;
   if (req.url?.includes("?")) {
     const start = req.url.indexOf("?");
-    const route = req.url.slice(0, start);
     const params = new URLSearchParams(req.url.slice(start + 1));
     if (params.has("path")) {
       params.delete("path");
-      req.url = params.size ? route + "?" + params.toString() : route;
+      req.url = req.url.slice(0, start) + (params.size ? "?" + params : "");
     }
   }
   app(req, res);
