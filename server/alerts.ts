@@ -1,3 +1,4 @@
+import { store } from "./workspace.js";
 import { follows } from "./follows.js";
 import { Router } from "express";
 import { guard } from "./auth.js";
@@ -9,18 +10,19 @@ alerts.use(guard());
 alerts.get("/", async (req, res) => {
   const recipient = res.locals.user.id,
     { page } = pagination.strict().parse(req.query);
-  const items = await Notice.find({ recipient })
+  const items = await store(Notice)
+    .find({ recipient })
     .sort({ _id: -1 })
     .skip((page - 1) * 20)
     .limit(21);
   res.json({
     items: items.slice(0, 20),
     hasNext: items.length > 20,
-    unread: await Notice.countDocuments({ recipient, read: false }),
+    unread: await store(Notice).countDocuments({ recipient, read: false }),
   });
 });
 alerts.post("/read", async (_, res) => {
-  await Notice.updateMany(
+  await store(Notice).updateMany(
     { recipient: res.locals.user.id, read: false },
     { read: true },
   );

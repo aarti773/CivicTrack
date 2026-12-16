@@ -21,6 +21,7 @@ export const User = model(
         select: false,
       },
       disabled: { type: Boolean, default: false },
+      demo: { type: Boolean, default: false },
       version: { type: Number, default: 0, required: true },
     },
     { timestamps: true },

@@ -1,3 +1,4 @@
+import { store } from "./workspace.js";
 import { Issue } from "./issues.js";
 import { administrators, notify } from "./operations.js";
 import { Audit, atomic } from "./workflow.js";
@@ -6,7 +7,7 @@ export async function escalate(now = new Date()) {
   let count = 0;
   for (let i = 0; i < 200; i++) {
     const changed = await atomic(async () => {
-      const item = await Issue.findOneAndUpdate(
+      const item = await store(Issue).findOneAndUpdate(
         { due: { $lt: now }, status: { $in: active }, escalated: false },
         {
           $set: { escalated: true },
@@ -21,7 +22,7 @@ export async function escalate(now = new Date()) {
       if (!(await administrators(message)))
         throw Error("Provision an administrator before enabling escalation");
       await notify(item.owner, message);
-      await Audit.create({ target: item.tracking, action: "Escalate" });
+      await store(Audit).create({ target: item.tracking, action: "Escalate" });
       return true;
     });
     if (!changed) break;

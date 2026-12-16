@@ -1,8 +1,29 @@
 # CivicTrack
 
+[Open CivicTrack](https://civic-track-psi.vercel.app/)
+
 CivicTrack connects residents, department officers and administrators through a shared issue timeline. Residents can submit reports on a map, follow progress and review photographic evidence. Visitors can inspect aggregate performance without signing in.
 
-## Quick preview
+## Try all three roles
+
+Use the regular sign-in form. These accounts share sample records. Changes are visible to other testers. Use fictional descriptions, sample locations and non-personal photos only.
+
+| Role | Email | Demo password |
+| --- | --- | --- |
+| Citizen | `citizen@civictrack.example` | `CivicDemo!2026` |
+| Officer | `officer@civictrack.example` | `CivicDemo!2026` |
+| Admin | `admin@civictrack.example` | `CivicDemo!2026` |
+
+1. As **Citizen**, report a road issue, drop a map pin and note the tracking ID. Expand the priority score to see how it was calculated.
+2. Sign out and sign in as **Admin**. Find the report, verify it and assign it to Kabir Singh in Road maintenance. Explore department performance and audit history.
+3. As **Officer**, start the assigned work and submit a sample photo and remarks as proof.
+4. Return as **Citizen** to confirm the repair or request reopening. An admin reviews each request. Open **Public dashboard** while signed into a demo account to see sample analytics.
+
+The three shared logins are fixed. Demo activity is isolated from live accounts, complaints and photos. Email delivery is disabled. Sign out to see live public statistics.
+
+Citizens can delete their own newly reported complaints. Admins can delete and restore eligible reports. Deleted reports leave active queues and statistics while retaining history and evidence. Linked reports and pending appeals are protected. Restoring preserves the original deadline.
+
+## Local setup
 
 Use Node 22.22 or a compatible newer LTS and npm. Run all commands from the project root.
 
@@ -15,6 +36,8 @@ npm run demo
 Open http://127.0.0.1:4173 and register a citizen account. The demo uses a temporary single-member MongoDB replica set and discards its data on shutdown. The first run may download MongoDB. It does not read the production configuration. Use the normal development setup below for staff administration and Cloudinary. Demo and test runs store converted evidence in the temporary database. Use synthetic photos only. Normal operation uses Cloudinary.
 
 ## Development
+
+For a configured database named `civictrack`, run `node scripts/seed-demo.mjs` after building to initialize the shared demo. It creates twelve sample cases, departments and demo accounts in separate `sandbox_` collections. Repeating it leaves existing demonstrations intact.
 
 1. Copy `server/.env.example` to `server/.env` and `client/.env.example` to `client/.env`.
 2. Set `MONGODB_URI` to an Atlas connection string including the database name, or a local replica set. Transactions require a replica set. Grant the application access only to its own database. Restrict network access to the intended hosts.
@@ -97,14 +120,14 @@ Forgot password accepts an email and returns the same response for existing and 
 
 ## Deployment
 
-- Deploy from the repository root on Vercel with the supplied vercel.json. Set `MONGOMS_DISABLE_POSTINSTALL=true` during installation. Set `VITE_API_URL` to your HTTPS API including /api. Only public information belongs in VITE variables.
+- Deploy from the repository root on Vercel with the supplied vercel.json. Set `MONGOMS_DISABLE_POSTINSTALL=true` during installation. Leave VITE_API_URL unset for same-origin hosting. Only public information belongs in VITE variables.
 - Point the API health check to `/api/ready`. Production startup requires an HTTPS client origin, a configured Cloudinary URL and a transaction-capable MongoDB cluster. Verify real image upload and authenticated retrieval with synthetic data before opening access.
 - Build the root Dockerfile for a persistent web service. Configure the server variables above with `NODE_ENV=production`, the exact frontend origin without trailing slash and `RUN_WORKER=true` on one always-on instance. Use HTTPS sibling domains under one site, such as app.example.org and api.example.org, for SameSite=Lax cookies. Separate unrelated provider domains will break authenticated requests. Set `TRUST_PROXY_HOPS` only for a known, fixed reverse proxy chain that overwrites forwarded headers. Use a shared limiter before scaling out.
 - Provision an admin before enabling escalation. Monitor failed scans, process uptime and overdue counts. Use backups and rehearse restore. The Docker image contains the compiled admin command at `node server/dist/server/bootstrap.js you@example.org`.
-- Before launch verify authentication cookies, Atlas transactions and indexes, storage credentials, signed photo retrieval and scheduled alerts in staging. Review map provider capacity and terms. Configure a production tile service if needed. The API and worker require a persistent process.
-- Real deployment, load testing, live email delivery checks, retention automation and removal of orphaned uploads are outstanding. Review the [privacy checklist](docs/privacy.md) before handling real resident data.
+- Before launch verify authentication cookies, Atlas transactions and indexes, storage credentials, signed photo retrieval and scheduled alerts in staging. Review map provider capacity and terms. Configure a production tile service if needed. The built-in worker timer needs a persistent process.
+- Load testing, optional email delivery checks, retention automation and removal of orphaned uploads are outstanding. Review the [privacy checklist](docs/privacy.md) before handling real resident data.
 
-### Alternative single-project Vercel deployment
+### Single-project Vercel deployment
 
 Import the repository root. Leave VITE_API_URL unset so the client uses /api on its own origin. The root vercel.json routes API requests to api/index.ts. Set CLIENT_ORIGIN to the exact production HTTPS origin and configure the backend secrets in Vercel. Set RUN_WORKER=false. The function reuses its database connection and does not run the persistent timer.
 

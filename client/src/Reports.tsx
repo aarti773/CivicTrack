@@ -4,6 +4,7 @@ import { Submit } from "./ReportForm";
 import { Photos, Picker } from "./ReportFields";
 import { Following } from "./Following";
 import { Inbox, Rules } from "./Inbox";
+import { DeleteReport, DeletedReports } from "./Removal";
 import { useState, useEffect, useRef } from "react";
 import { Actions, Staff, Unit } from "./Staff";
 import {
@@ -130,10 +131,18 @@ export function Reports({ user }: { user: Account }) {
       </div>
       <Inbox revision={revision} />
       {user.role === "Citizen" && <Following />}
+      {user.role === "Admin" && (
+        <DeletedReports revision={revision} reload={reload} />
+      )}
       {user.role === "Admin" && <Rules />}
       {user.role === "Admin" && (
         <>
-          <Staff units={units} refresh={reload} />
+          <Staff
+            units={units}
+            refresh={reload}
+            mailEnabled={!!user.mailEnabled}
+            revision={revision}
+          />
           <Suspense fallback="Loading departments…">
             <DepartmentsPanel
               units={units}
@@ -338,6 +347,12 @@ export function Reports({ user }: { user: Account }) {
               units={units}
               reload={reload}
             />
+            {(user.role === "Admin" ||
+              (user.role === "Citizen" && item.status === "Reported")) &&
+              !item.mergedInto &&
+              !item.appeals?.some((a) => a.decision === "Pending") && (
+                <DeleteReport item={item} reload={reload} />
+              )}
           </article>
         ))
       )}

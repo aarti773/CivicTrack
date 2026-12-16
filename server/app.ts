@@ -1,3 +1,4 @@
+import { inWorkspace } from "./workspace.js";
 import { timingSafeEqual } from "node:crypto";
 import { escalate } from "./worker.js";
 import mongoose from "mongoose";
@@ -52,7 +53,9 @@ app.post("/api/jobs/escalate", async (req, res) => {
     res.sendStatus(401);
     return;
   }
-  res.json({ escalated: await escalate() });
+  const escalated = await escalate();
+  const demoEscalated = await inWorkspace(true, () => escalate());
+  res.json({ escalated, ...(demoEscalated ? { demoEscalated } : {}) });
 });
 app.use("/api/auth", auth);
 app.use("/api/notifications", alerts);

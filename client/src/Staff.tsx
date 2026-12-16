@@ -12,24 +12,31 @@ export type Unit = {
 export function Staff({
   units,
   refresh,
+  mailEnabled,
+  revision,
 }: {
   units: Unit[];
   refresh: () => void;
+  mailEnabled: boolean;
+  revision: number;
 }) {
   const [users, set] = useState<Account[]>([]),
     [totalUsers, countUsers] = useState(0),
     [page, go] = useState(1),
     [email, search] = useState(""),
     [version, update] = useState(0),
+    [auditOpen, openAudit] = useState(false),
+    [hasNext, nextAvailable] = useState(false),
     [logs, log] = useState<
       {
+        _id: string;
         action: string;
-        detail: string;
+        description?: string;
         createdAt: string;
-        target: string;
-        actor: string;
+        targetName: string;
+        actorName: string;
       }[]
-    >([]),
+    >(),
     [auditPage, move] = useState(1);
   useEffect(() => {
     let current = true;
@@ -49,11 +56,27 @@ export function Staff({
     };
   }, [page, email, version]);
   useEffect(() => {
+    if (!auditOpen) return;
+    const controller = new AbortController();
+    log(undefined);
     api
-      .get("/admin/audit", { params: { page: auditPage } })
-      .then((r) => log(r.data))
-      .catch(failure);
-  }, [auditPage, version]);
+      .get("/admin/audit", {
+        params: { page: auditPage },
+        signal: controller.signal,
+      })
+      .then((r) => {
+        log(r.data);
+        nextAvailable(r.headers["x-has-next"] === "true");
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          log([]);
+          nextAvailable(false);
+          failure(error);
+        }
+      });
+    return () => controller.abort();
+  }, [auditOpen, auditPage, revision]);
   return (
     <section>
       <details>
@@ -115,9 +138,12 @@ export function Staff({
               {u.name} · {u.role}
             </b>
             <p>
-              {u.email} · {u.verified ? "Email verified" : "Email unverified"}
+              {u.email}
+              {mailEnabled &&
+                (u.verified ? " · Email verified" : " · Email unverified")}
             </p>
-            {u.role !== "Admin" && (
+            {u.demo && <small>Shared demo login</small>}
+            {u.role !== "Admin" && !u.demo && (
               <>
                 {u.role === "Officer" && (
                   <p>Officer reference · {u._id.slice(-6)}</p>
@@ -177,22 +203,52 @@ export function Staff({
       </details>
       <details
         onToggle={(e) => {
-          if (e.currentTarget.open) update((n) => n + 1);
+          openAudit(e.currentTarget.open);
         }}
       >
         <summary>Audit history</summary>
-        {logs.map((l, i) => (
-          <p key={i}>
-            {new Date(l.createdAt).toLocaleString()} · {l.action} · {l.target}{" "}
-            {l.detail} · {l.actor || "System"}
-          </p>
-        ))}
-        <button disabled={auditPage === 1} onClick={() => move(auditPage - 1)}>
-          Previous
-        </button>{" "}
-        <button disabled={logs.length < 25} onClick={() => move(auditPage + 1)}>
-          Next
-        </button>
+        {!logs && <p>Loading history…</p>}
+        {logs?.length === 0 && <p>No activity to show.</p>}
+        <ol className="audit-list">
+          {logs?.map((l) => (
+            <li key={l._id}>
+              <div>
+                <strong>
+                  {l.action === "Create department"
+                    ? "Department created"
+                    : l.action === "Admin provisioned by operator"
+                      ? "Admin access granted"
+                      : l.action}
+                </strong>
+                {l.targetName}
+                {l.description && <p>{l.description}</p>}
+                <span>By {l.actorName}</span>
+              </div>
+              <time dateTime={l.createdAt}>
+                {new Date(l.createdAt).toLocaleString(undefined, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}
+              </time>
+            </li>
+          ))}
+        </ol>
+        {(auditPage > 1 || hasNext) && (
+          <>
+            <button
+              disabled={auditPage === 1 || !logs}
+              onClick={() => move(auditPage - 1)}
+            >
+              Previous
+            </button>{" "}
+            <button
+              disabled={!hasNext || !logs}
+              onClick={() => move(auditPage + 1)}
+            >
+              Next
+            </button>
+          </>
+        )}
       </details>
     </section>
   );

@@ -1,3 +1,4 @@
+import { store } from "./workspace.js";
 import { model, Schema, Types } from "mongoose";
 import { Issue } from "./issues.js";
 import { User } from "./models.js";
@@ -18,7 +19,7 @@ export async function deadline(
   category: (typeof categories)[number],
   severity: keyof typeof defaults,
 ) {
-  const rule = await Rule.findOne({ category, severity });
+  const rule = await store(Rule).findOne({ category, severity });
   const hours =
     rule?.hours ??
     defaults[severity] * (category === "Water and drainage" ? 0.5 : 1);
@@ -39,30 +40,33 @@ export const Notice = model(
     .index({ recipient: 1, read: 1 }),
 );
 export function notify(recipient: Types.ObjectId, message: string) {
-  return Notice.create({ recipient, message });
+  return store(Notice).create({ recipient, message });
 }
 export async function administrators(message: string) {
-  const users = await User.find({ role: "Admin", disabled: false }).select(
-    "_id",
-  );
+  const users = await store(User)
+    .find({ role: "Admin", disabled: false })
+    .select("_id");
   if (users.length)
-    await Notice.insertMany(users.map((u) => ({ recipient: u._id, message })));
+    await store(Notice).insertMany(
+      users.map((u) => ({ recipient: u._id, message })),
+    );
   return users.length;
 }
 export function nearby(
   category: (typeof categories)[number],
   coordinates: number[],
 ) {
-  return Issue.find({
-    category,
-    status: { $in: active },
-    location: {
-      $near: {
-        $geometry: { type: "Point", coordinates },
-        $maxDistance: radius,
+  return store(Issue)
+    .find({
+      category,
+      status: { $in: active },
+      location: {
+        $near: {
+          $geometry: { type: "Point", coordinates },
+          $maxDistance: radius,
+        },
       },
-    },
-  })
+    })
     .select("tracking status -_id")
     .limit(10);
 }

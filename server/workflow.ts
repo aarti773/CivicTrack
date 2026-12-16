@@ -1,3 +1,4 @@
+import { store } from "./workspace.js";
 import { scopeFor } from "./access.js";
 import { priority } from "./priority.js";
 import { alertFollowers } from "./follows.js";
@@ -74,7 +75,7 @@ type Actor = InstanceType<typeof User>;
 export async function transition(u: Actor, tracking: string, input: unknown) {
   const change = action.parse(input);
   return atomic(async () => {
-    const issue = await Issue.findOne({ tracking, ...scopeFor(u) });
+    const issue = await store(Issue).findOne({ tracking, ...scopeFor(u) });
     requireThat(issue, "Report unavailable", 404);
     const citizen = ["Confirm", "Reopen"].includes(change.action);
     requireThat(
@@ -114,7 +115,7 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
       case "Merge": {
         valid(...active);
         requireThat(change.target !== tracking, "Choose another report");
-        const parent = await Issue.findOneAndUpdate(
+        const parent = await store(Issue).findOneAndUpdate(
           {
             tracking: change.target,
             category: issue.category,
@@ -143,7 +144,7 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
         break;
       case "Assign": {
         valid("Verified", "Assigned", "In progress");
-        const unit = await Department.findById(change.department);
+        const unit = await store(Department).findById(change.department);
         requireThat(unit, "Unknown department");
         const ward = change.ward ?? issue.ward;
         assignment = {
@@ -154,7 +155,7 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
         };
         if (change.officer)
           requireThat(
-            await User.exists({
+            await store(User).exists({
               _id: change.officer,
               role: "Officer",
               department: change.department,
@@ -283,10 +284,10 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
       if (change.action === "Assign" && issue.officer)
         await notify(issue.officer, message);
       if (!update || old !== issue.status)
-        for (const child of await Issue.find({ mergedInto: tracking }))
+        for (const child of await store(Issue).find({ mergedInto: tracking }))
           await notify(child.owner, message);
     }
-    await Audit.create({
+    await store(Audit).create({
       actor: issue.anonymous && citizen ? undefined : u._id,
       target: tracking,
       action: change.action,

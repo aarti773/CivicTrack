@@ -24,6 +24,7 @@ export type Account = {
   email: string;
   role: "Citizen" | "Admin" | "Officer";
   disabled: boolean;
+  demo?: boolean;
   verified?: boolean;
   emailUpdates?: boolean;
   mailEnabled?: boolean;

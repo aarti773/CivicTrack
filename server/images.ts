@@ -1,3 +1,4 @@
+import { store, isDemo } from "./workspace.js";
 import { rateLimit } from "express-rate-limit";
 import { Router } from "express";
 import multer from "multer";
@@ -22,7 +23,8 @@ export const Photo = model(
 );
 export async function ownPhotos(ids: string[], owner: string) {
   requireThat(
-    (await Photo.countDocuments({ owner, key: { $in: ids } })) === ids.length,
+    (await store(Photo).countDocuments({ owner, key: { $in: ids } })) ===
+      ids.length,
     "Invalid photograph",
   );
 }
@@ -64,15 +66,24 @@ images.post(
     message: { error: "Please wait before uploading more photos" },
   }),
   upload.single("photo"),
+  guard(),
   async (req, res) => {
     requireThat(req.file, "Choose a photograph");
     const buffer = await cleanImage(req.file);
     const key = randomUUID();
     if (
-      req.app.locals.temporaryPhotos === true &&
-      process.env.NODE_ENV !== "production"
+      isDemo() ||
+      (req.app.locals.temporaryPhotos === true &&
+        process.env.NODE_ENV !== "production")
     ) {
-      await Photo.create({
+      if (isDemo())
+        requireThat(
+          (await store(Photo).countDocuments()) < 100 &&
+            buffer.length < 1500000,
+          "Demo photo limit reached. Use a smaller image or skip the attachment.",
+          400,
+        );
+      await store(Photo).create({
         key,
         owner: res.locals.user.id,
         temporaryBytes: buffer,
@@ -94,7 +105,7 @@ images.post(
         overwrite: false,
       },
     );
-    await Photo.create({ key, owner: res.locals.user.id });
+    await store(Photo).create({ key, owner: res.locals.user.id });
     res.status(201).json({ key });
   },
 );
@@ -102,17 +113,18 @@ images.get("/:key", async (req, res) => {
   const key = z.string().uuid().parse(req.params.key);
   const scope = scopeFor(res.locals.user);
   requireThat(
-    await Issue.exists({
+    await store(Issue).exists({
       $and: [scope, { $or: [{ photos: key }, { "timeline.photos": key }] }],
     }),
     "Photo unavailable",
     404,
   );
   if (
-    req.app.locals.temporaryPhotos === true &&
-    process.env.NODE_ENV !== "production"
+    isDemo() ||
+    (req.app.locals.temporaryPhotos === true &&
+      process.env.NODE_ENV !== "production")
   ) {
-    const photo = await Photo.findOne({ key }).select("+temporaryBytes");
+    const photo = await store(Photo).findOne({ key }).select("+temporaryBytes");
     requireThat(photo?.temporaryBytes, "Photo unavailable", 404);
     res.type("image/jpeg").send(photo.temporaryBytes);
     return;

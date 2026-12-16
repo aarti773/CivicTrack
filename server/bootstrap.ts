@@ -10,7 +10,7 @@ await mongoose.connect(process.env.MONGODB_URI);
 try {
   await atomic(async () => {
     const user = await User.findOneAndUpdate(
-      { email, disabled: false },
+      { email, disabled: false, demo: { $ne: true } },
       { role: "Admin", $inc: { version: 1 }, $unset: { reset: 1, verify: 1 } },
     );
     if (!user) throw Error("Account unavailable");

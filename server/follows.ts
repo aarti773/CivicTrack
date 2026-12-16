@@ -1,3 +1,4 @@
+import { store } from "./workspace.js";
 import { model, Schema } from "mongoose";
 import { Router } from "express";
 import { z } from "zod";
@@ -33,7 +34,7 @@ const prefs = z
 export const follows = Router();
 follows.use(guard("Citizen"));
 follows.get("/", async (_, res) => {
-  const record = await Follow.findOne({ user: res.locals.user.id });
+  const record = await store(Follow).findOne({ user: res.locals.user.id });
   const coords = record?.center?.coordinates;
   res.json({
     ward: record?.ward,
@@ -43,9 +44,9 @@ follows.get("/", async (_, res) => {
 follows.put("/", async (req, res) => {
   const { ward, point } = prefs.parse(req.body);
   const user = res.locals.user.id;
-  if (!ward && !point) await Follow.deleteOne({ user });
+  if (!ward && !point) await store(Follow).deleteOne({ user });
   else
-    await Follow.replaceOne(
+    await store(Follow).replaceOne(
       { user },
       {
         user,
@@ -59,27 +60,31 @@ follows.put("/", async (req, res) => {
   res.json({ ok: true });
 });
 export async function alertFollowers(issue: InstanceType<typeof Issue>) {
-  const matches = await Follow.find({
-    user: { $ne: issue.owner },
-    $or: [
-      { ward: issue.ward },
-      {
-        center: {
-          $geoWithin: {
-            $centerSphere: [issue.location!.coordinates, 1000 / 6371000],
+  const matches = await store(Follow)
+    .find({
+      user: { $ne: issue.owner },
+      $or: [
+        { ward: issue.ward },
+        {
+          center: {
+            $geoWithin: {
+              $centerSphere: [issue.location!.coordinates, 1000 / 6371000],
+            },
           },
         },
-      },
-    ],
-  }).select("user");
+      ],
+    })
+    .select("user");
   if (!matches.length) return;
-  const users = await User.find({
-    _id: { $in: matches.map((m) => m.user) },
-    role: "Citizen",
-    disabled: false,
-  }).select("_id");
+  const users = await store(User)
+    .find({
+      _id: { $in: matches.map((m) => m.user) },
+      role: "Citizen",
+      disabled: false,
+    })
+    .select("_id");
   if (users.length)
-    await Notice.insertMany(
+    await store(Notice).insertMany(
       users.map((u) => ({
         recipient: u._id,
         message:

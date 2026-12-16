@@ -118,9 +118,18 @@ function App() {
         </nav>
       </header>
       <main id="content" tabIndex={-1}>
+        {user?.demo && (
+          <section role="note">
+            <b>Shared demo · {user.role}</b>
+            <p>
+              Changes are visible to other testers. Use sample locations and
+              photos only.
+            </p>
+          </section>
+        )}
         {page === "Public" ? (
           <Suspense fallback="Loading…">
-            <Public />
+            <Public demo={!!user?.demo} />
           </Suspense>
         ) : user === undefined ? (
           "Loading…"
@@ -143,9 +152,18 @@ function App() {
               <h2>{user.email}</h2>
               <label>
                 Name
-                <input name="name" required defaultValue={user.name} />
+                <input
+                  name="name"
+                  required
+                  readOnly={user.demo}
+                  defaultValue={user.name}
+                />
               </label>
-              <button>Save profile</button>
+              {user.demo ? (
+                <p>Shared login details are fixed.</p>
+              ) : (
+                <button>Save profile</button>
+              )}
             </form>
             {user.mailEnabled && <EmailSettings user={user} set={set} />}
           </div>

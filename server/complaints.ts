@@ -1,3 +1,4 @@
+import { store } from "./workspace.js";
 import { sendStatus } from "./mail.js";
 import { waitUntil } from "@vercel/functions";
 import { scopeFor } from "./access.js";
@@ -10,8 +11,10 @@ import { Router } from "express";
 import { guard } from "./auth.js";
 import { Issue, criteria, report } from "./issues.js";
 import { ownPhotos } from "./images.js";
+import { removal } from "./removal.js";
 export const complaints = Router();
 complaints.use(guard());
+complaints.use(removal);
 complaints.post("/nearby", guard("Citizen"), async (req, res) => {
   const { category, lng, lat } = position.strict().parse(req.body);
   res.json(await nearby(category, [lng, lat]));
@@ -21,14 +24,14 @@ complaints.post("/", guard("Citizen"), async (req, res) => {
   const owner = res.locals.user.id;
   await ownPhotos(data.photos, owner);
   const item = await atomic(async () => {
-    const created = await Issue.create({
+    const created = await store(Issue).create({
       ...data,
       owner,
       location: { type: "Point", coordinates: [lng, lat] },
       due: await deadline(data.category, data.severity),
       timeline: [{ status: "Reported" }],
     });
-    await Audit.create({
+    await store(Audit).create({
       actor: data.anonymous ? undefined : owner,
       target: created.tracking,
       action: "Report",
@@ -42,7 +45,8 @@ complaints.get("/", async (req, res) => {
   const { page, order, query } = criteria(req.query);
   const scope = scopeFor(u);
   const filter = { ...query, ...scope };
-  const items = await Issue.find(filter)
+  const items = await store(Issue)
+    .find(filter)
     .select(
       "-owner " +
         (u.role === "Admin" ? "" : "-timeline.officer -timeline.assignedBy ") +
@@ -57,13 +61,15 @@ complaints.get("/", async (req, res) => {
     .limit(10);
   const zones =
     u.role === "Admin"
-      ? await Zone.find({ category: { $in: items.map((i) => i.category) } })
+      ? await store(Zone).find({
+          category: { $in: items.map((i) => i.category) },
+        })
       : [];
-  const counts = await Issue.aggregate([
+  const counts = await store(Issue).aggregate([
     { $match: scope },
     { $group: { _id: "$status", n: { $sum: 1 } } },
   ]);
-  const overdue = await Issue.countDocuments({
+  const overdue = await store(Issue).countDocuments({
     ...scope,
     status: { $nin: ["Resolved", "Merged"] },
     due: { $lt: new Date() },
@@ -74,7 +80,7 @@ complaints.get("/", async (req, res) => {
       priority: priority(item),
       routing: u.role === "Admin" ? suggest(item, zones) : undefined,
     })),
-    total: await Issue.countDocuments(filter),
+    total: await store(Issue).countDocuments(filter),
     counts,
     overdue,
   });

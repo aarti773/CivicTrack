@@ -225,6 +225,7 @@ try {
     },
   });
   assert.equal(officerAccount.status(), 201);
+  delete process.env.ENABLE_EMAIL;
   await click("Home");
   await page.getByLabel("Email").fill(email);
   await fillPassword("incorrect-test-password");
@@ -276,6 +277,8 @@ try {
     200,
   );
   await page.getByText("Departments and accounts").click();
+  await page.getByText(officerEmail, { exact: true }).waitFor();
+  assert.equal(await page.getByText(/Email (un)?verified/).count(), 0);
   await page.getByLabel("New department").fill("Road Maintenance");
   await click("Create department");
   await page.getByText("Department created").waitFor();
@@ -283,9 +286,34 @@ try {
     .locator(".account-access")
     .filter({ hasText: officerEmail });
   await officerRow.locator("select").selectOption({ index: 1 });
+  await page.getByText("Audit history").click();
+  const auditList = page.locator(".audit-list");
+  await auditList
+    .locator("li")
+    .filter({ hasText: "Department created" })
+    .filter({ hasText: "Road Maintenance" })
+    .waitFor();
+  assert.match(await auditList.innerText(), /Test Administrator/);
+  assert.doesNotMatch(await auditList.innerText(), /\b[a-f0-9]{24}\b/i);
+  assert.ok(await officerRow.locator("select").inputValue());
   await officerRow.getByRole("button", { name: "Save access" }).click();
   await page.getByText("Account updated").waitFor();
   await officerRow.getByText(/Officer reference/).waitFor();
+  await auditList
+    .locator("li")
+    .filter({ hasText: "Account update" })
+    .filter({ hasText: "Test Officer" })
+    .waitFor();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await fits();
+  await auditList.screenshot({ path: ".cache/screenshots/audit.png" });
+  await click("Switch theme");
+  await fits();
+  await auditList.screenshot({ path: ".cache/screenshots/audit-dark.png" });
+  await click("Switch theme");
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.getByText("Audit history").click();
+  process.env.ENABLE_EMAIL = "true";
   await page.getByText("Departments and accounts").click();
   await page.getByText("Service areas and routing").click();
   const area = page
@@ -372,7 +400,7 @@ try {
     await page.getByLabel("Email").fill(user);
     await page.getByLabel("Password", { exact: true }).fill(pass);
     await click("Sign in");
-    await page.locator("article").waitFor();
+    await page.locator("article").first().waitFor();
   };
   const provideProof = async () => {
     await summary("Proof");
@@ -436,6 +464,34 @@ try {
   await page.getByRole("button", { name: "My reports" }).waitFor();
   console.log(
     "Email verification, report updates and recovery passed with a local inbox",
+  );
+  const { seedExamples } = await import("../server/dist/server/samples.js");
+  await seedExamples();
+  await login("citizen@civictrack.example", "CivicDemo!2026");
+  await page.getByText("Shared demo · Citizen").waitFor();
+  const sample = page.locator("article").filter({ hasText: "CT-DE000001" });
+  await sample.getByText("Delete report", { exact: true }).click();
+  await sample.getByLabel("Reason for deletion").fill("Wrong address");
+  page.once("dialog", (dialog) => dialog.accept());
+  await sample.getByRole("button", { name: "Confirm deletion" }).click();
+  await sample.waitFor({ state: "detached" });
+  await click("Public dashboard");
+  await page.getByText(/All charts use sample reports/).waitFor();
+  await page.getByText("Reports by ward").waitFor();
+  await login("admin@civictrack.example", "CivicDemo!2026");
+  await page.getByText("Deleted reports", { exact: true }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await click("Restore report");
+  await sample.waitFor();
+  await login("officer@civictrack.example", "CivicDemo!2026");
+  await page.getByText("Shared demo · Officer").waitFor();
+  await page.locator("article").filter({ hasText: "CT-DE000010" }).waitFor();
+  assert.equal(
+    await page.getByText("Delete report", { exact: true }).count(),
+    0,
+  );
+  console.log(
+    "All shared logins, sample dashboard, deletion and restore passed",
   );
   assert.deepEqual(errors, []);
   console.log(

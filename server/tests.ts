@@ -2,6 +2,7 @@ import { sendMail, sendStatus } from "./mail.js";
 import handler from "../api/index.js";
 import { configuration } from "./config.js";
 import { priority } from "./priority.js";
+import { seedExamples } from "./samples.js";
 import sharp from "sharp";
 import { cleanImage } from "./images.js";
 import test from "node:test";
@@ -205,6 +206,97 @@ test("CivicTrack integrated workflow", async (t) => {
     .expect(201);
   await User.updateOne({ email: adminLogin.email }, { role: "Admin" });
   await admin.post("/api/auth/login").send(adminLogin).expect(200);
+  await t.test(
+    "Public demo roles share a sandbox and cannot reach live records",
+    async () => {
+      assert.equal((await seedExamples()).total, 12);
+      assert.equal((await seedExamples()).created, false);
+      const [resident, worker, manager] = await Promise.all(
+        ["citizen", "officer", "admin"].map(async (role) => {
+          const agent = request.agent(app);
+          await agent
+            .post("/api/auth/login")
+            .send({
+              email: role + "@civictrack.example",
+              password: "CivicDemo!2026",
+            })
+            .expect(200);
+          assert.equal((await agent.get("/api/auth/me")).body.demo, true);
+          return agent;
+        }),
+      );
+      const root = "/api/complaints";
+      const [live, simulation] = await Promise.all([
+        admin.get(root),
+        manager.get(root),
+      ]);
+      assert.equal(live.body.total, 1);
+      assert.equal(simulation.body.total, 12);
+      assert.equal((await worker.get(root)).body.total, 2);
+      assert.equal(
+        (await resident.get("/api/public/demo").expect(200)).body.stats[0]
+          .total,
+        12,
+      );
+      await citizen.get("/api/public/demo").expect(403);
+      assert.equal(
+        (await manager.get("/api/admin/performance").expect(200)).body.length,
+        3,
+      );
+      const people = (await manager.get("/api/admin/users")).body.users;
+      assert.ok(
+        people.every((u: { email: string }) =>
+          u.email.endsWith("@civictrack.example"),
+        ),
+      );
+      await manager
+        .patch("/api/admin/users/" + me._id)
+        .send({ disabled: true })
+        .expect(404);
+      await manager.get("/api/images/" + sourcePhoto).expect(404);
+      await manager
+        .delete(root + "/" + id)
+        .send({ reason: "Wrong collection" })
+        .expect(404);
+      const photo = await uploadPhoto(resident);
+      const path =
+        root +
+        "/" +
+        (
+          await resident
+            .post(root)
+            .send({ ...data, photos: [photo] })
+            .expect(201)
+        ).body.tracking;
+      await resident.get("/api/images/" + photo).expect(200);
+      await admin.get("/api/images/" + photo).expect(404);
+      await worker.delete(path).send({ reason: "Test removal" }).expect(403);
+      await resident
+        .delete(path)
+        .send({ reason: "Wrong location" })
+        .expect(200);
+      await resident.get("/api/images/" + photo).expect(404);
+      await resident.post(path + "/restore").expect(403);
+      await manager.post(path + "/restore").expect(200);
+      await manager
+        .post(path + "/actions")
+        .send({ action: "Verify" })
+        .expect(200);
+      await resident.delete(path).send({ reason: "Too late" }).expect(409);
+      await manager.delete(path).send({ reason: "Test cleanup" }).expect(200);
+      await manager
+        .delete(root + "/CT-DE000005")
+        .send({ reason: "Pending appeal" })
+        .expect(409);
+      await manager
+        .post(root + "/CT-DE000010/actions")
+        .send({ action: "Note", remarks: "On site" })
+        .expect(200);
+      assert.equal((await admin.get(root)).body.total, 1);
+      assert.equal((await admin.get(root + "/deleted")).body.items.length, 0);
+      assert.equal((await manager.get(root + "/deleted")).body.items.length, 1);
+    },
+  );
   await citizen.get("/api/admin/users").expect(403);
   const change = (
     agent: typeof citizen,
@@ -250,7 +342,7 @@ test("CivicTrack integrated workflow", async (t) => {
     .expect(401);
   await job()
     .set("Authorization", "Bearer " + process.env.CRON_SECRET)
-    .expect(200, { escalated: 1 });
+    .expect(200, { escalated: 1, demoEscalated: 2 });
   delete process.env.CRON_SECRET;
   assert.equal(await escalate(), 0);
   assert.equal((await admin.get("/api/notifications")).body.unread, 1);
@@ -523,6 +615,8 @@ test("CivicTrack integrated workflow", async (t) => {
     (a: { action: string }) => a.action === "Report",
   );
   assert.equal(reportAudit.actor, undefined);
+  assert.equal(reportAudit.actorName, "Anonymous citizen");
+  await citizen.get("/api/admin/audit").expect(403);
   const sampleTime = new Date("2025-04-01T00:00:00Z");
   await Issue.create({
     ...report.parse(data),

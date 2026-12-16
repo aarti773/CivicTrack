@@ -148,6 +148,36 @@ form .password-field button[type="button"]:hover {
 nav button:hover {
   text-decoration: underline;
 }
+.audit-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.audit-list strong {
+  display: block;
+  font-size: 1rem;
+  color: var(--ink);
+}
+.audit-list span,
+.audit-list time {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--accent);
+}
+.audit-list p {
+  margin: 0.25rem 0;
+}
+@media (max-width: 600px) {
+  .audit-list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .account-access label {
   display: block;
   margin: 0.75rem 0;

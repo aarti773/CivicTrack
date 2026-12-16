@@ -24,7 +24,7 @@ type Data = {
   wards: { _id: string; count: number }[];
   cells: { _id: Point; count: number }[];
 };
-export default function Public() {
+export default function Public({ demo }: { demo: boolean }) {
   const [data, set] = useState<Data>(),
     [filters, apply] = useState({}),
     [error, fail] = useState(false);
@@ -33,7 +33,7 @@ export default function Public() {
     set(undefined);
     fail(false);
     api
-      .get("/public", { params: filters })
+      .get(demo ? "/public/demo" : "/public", { params: filters })
       .then((r) => {
         if (live) set(r.data);
       })
@@ -46,12 +46,13 @@ export default function Public() {
     return () => {
       live = false;
     };
-  }, [filters]);
+  }, [filters, demo]);
   const s = data?.stats[0];
   return (
     <>
       <small>PUBLIC DASHBOARD</small>
       <h1>Neighbourhood performance</h1>
+      {demo && <p>Demo account · All charts use sample reports.</p>}
       <form
         className="row"
         onSubmit={(e) => {

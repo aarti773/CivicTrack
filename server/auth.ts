@@ -1,3 +1,5 @@
+import { store } from "./workspace.js";
+import { inWorkspace } from "./workspace.js";
 import { digest, mailEnabled, issueCode } from "./mail.js";
 import { waitUntil } from "@vercel/functions";
 import { Router, RequestHandler } from "express";
@@ -35,19 +37,21 @@ export const guard =
       });
     } catch {}
     requireThat(token && typeof token !== "string", "Sign in to continue", 401);
-    const user = await User.findOne({
-      _id: token.sub,
-      version: token.version,
-      disabled: false,
+    return inWorkspace(token.demo === true, async () => {
+      const user = await store(User).findOne({
+        _id: token.sub,
+        version: token.version,
+        disabled: false,
+      });
+      requireThat(user, "Session expired", 401);
+      requireThat(
+        !roles.length || roles.includes(user.role),
+        "Access denied",
+        403,
+      );
+      res.locals.user = user;
+      next();
     });
-    requireThat(user, "Session expired", 401);
-    requireThat(
-      !roles.length || roles.includes(user.role),
-      "Access denied",
-      403,
-    );
-    res.locals.user = user;
-    next();
   };
 export const auth = Router();
 auth.use(
@@ -92,7 +96,7 @@ auth.post("/forgot", mailLimit, async (req, res) => {
 auth.post("/reset", mailLimit, async (req, res) => {
   const data = credentials.extend({ code }).parse(req.body);
   const password = await bcrypt.hash(data.password, 12);
-  const result = await User.updateOne(
+  const result = await store(User).updateOne(
     {
       email: data.email,
       disabled: false,
@@ -118,7 +122,7 @@ auth.post("/verification", mailLimit, guard(), async (_, res) => {
 });
 auth.post("/verify", mailLimit, guard(), async (req, res) => {
   const data = z.object({ code }).strict().parse(req.body);
-  const user = await User.findOneAndUpdate(
+  const user = await store(User).findOneAndUpdate(
     {
       _id: res.locals.user.id,
       disabled: false,
@@ -141,7 +145,7 @@ auth.patch("/email-updates", guard(), async (req, res) => {
     "Verify your email first",
     403,
   );
-  const user = await User.findByIdAndUpdate(
+  const user = await store(User).findByIdAndUpdate(
     res.locals.user.id,
     { $set: { emailUpdates: enabled } },
     { returnDocument: "after" },
@@ -151,7 +155,11 @@ auth.patch("/email-updates", guard(), async (req, res) => {
 });
 auth.post("/register", limit, async (req, res) => {
   const data = credentials.extend({ name: label }).parse(req.body);
-  await User.create({
+  requireThat(
+    !data.email.endsWith("@civictrack.example"),
+    "Reserved demo address",
+  );
+  await store(User).create({
     ...data,
     password: await bcrypt.hash(data.password, 12),
   });
@@ -159,16 +167,21 @@ auth.post("/register", limit, async (req, res) => {
 });
 auth.post("/login", limit, async (req, res) => {
   const data = credentials.parse(req.body);
-  const user = await User.findOne({
-    email: data.email,
-    disabled: false,
-  }).select("+password");
+  const demo = data.email.endsWith("@civictrack.example");
+  const user = await inWorkspace(demo, async () =>
+    store(User)
+      .findOne({
+        email: data.email,
+        disabled: false,
+      })
+      .select("+password"),
+  );
   requireThat(
     user && (await bcrypt.compare(data.password, user.password)),
     "Invalid credentials",
     401,
   );
-  const token = jwt.sign({ version: user.version }, secret(), {
+  const token = jwt.sign({ version: user.version, demo }, secret(), {
     subject: user.id,
     expiresIn: "8h",
   });
@@ -177,7 +190,11 @@ auth.post("/login", limit, async (req, res) => {
     .json({ ok: true });
 });
 auth.post("/logout", guard(), async (req, res) => {
-  await User.updateOne({ _id: res.locals.user.id }, { $inc: { version: 1 } });
+  if (!res.locals.user.demo)
+    await store(User).updateOne(
+      { _id: res.locals.user.id },
+      { $inc: { version: 1 } },
+    );
   res.clearCookie("session", cookie).json({ ok: true });
 });
 function profile(user: InstanceType<typeof User>) {
@@ -187,6 +204,7 @@ function profile(user: InstanceType<typeof User>) {
     name,
     email,
     role,
+    demo: !!user.demo,
     department,
     verified: !!user.verified,
     emailUpdates: !!user.emailUpdates,
@@ -203,8 +221,9 @@ auth.get(
   (_, res) => res.json(profile(res.locals.user)),
 );
 auth.patch("/me", guard(), async (req, res) => {
+  requireThat(!res.locals.user.demo, "Shared demo names are fixed", 403);
   const { name } = z.object({ name: label }).strict().parse(req.body);
-  const user = await User.findByIdAndUpdate(
+  const user = await store(User).findByIdAndUpdate(
     res.locals.user.id,
     { name },
     { returnDocument: "after" },

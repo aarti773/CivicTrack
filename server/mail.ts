@@ -1,7 +1,9 @@
+import { store, isDemo } from "./workspace.js";
 import { randomBytes, createHash } from "node:crypto";
 import { User } from "./models.js";
 export const mailEnabled = () =>
   Boolean(
+    !isDemo() &&
     process.env.ENABLE_EMAIL === "true" &&
     process.env.RESEND_API_KEY &&
     (process.env.NODE_ENV !== "production" || process.env.MAIL_FROM),
@@ -37,9 +39,10 @@ export async function issueCode(email: string, kind: "verify" | "reset") {
   if (!mailEnabled()) return false;
   const code = randomBytes(16).toString("hex");
   const now = Date.now();
-  const user = await User.findOneAndUpdate(
+  const user = await store(User).findOneAndUpdate(
     {
       email,
+      demo: { $ne: true },
       disabled: false,
       ...(kind === "verify" ? { verified: { $ne: true } } : {}),
       $or: [
@@ -71,12 +74,14 @@ export async function sendStatus(
   status: string,
 ) {
   if (!mailEnabled() || !owner) return;
-  const user = await User.findOne({
-    _id: owner,
-    verified: true,
-    emailUpdates: true,
-    disabled: false,
-  }).select("email");
+  const user = await store(User)
+    .findOne({
+      _id: owner,
+      verified: true,
+      emailUpdates: true,
+      disabled: false,
+    })
+    .select("email");
   if (user)
     await sendMail(
       user.email,
