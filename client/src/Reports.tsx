@@ -1,10 +1,34 @@
+import { Following } from "./Following";
 import { Inbox, Rules } from "./Inbox";
 import { useState, useEffect } from "react";
 import { Actions, Staff, Unit } from "./Staff";
-import { categories, states, levels, Status } from "../../shared/domain";
+import {
+  categories,
+  states,
+  levels,
+  Status,
+  impacts,
+  areas,
+} from "../../shared/domain";
 import { api, fields, failure, toast, Account } from "./api";
 import { MapView, Point } from "./Map";
 export type Issue = {
+  priority: {
+    score: number;
+    level: string;
+    suggested: string;
+    factors: { label: string; points: number }[];
+  };
+  priorityOverride?: string;
+  appeals?: {
+    _id: string;
+    reason: string;
+    decision: string;
+    response?: string;
+    requestedAt: string;
+    reviewedAt?: string;
+    from: string;
+  }[];
   tracking: string;
   ward: string;
   status: Status;
@@ -20,161 +44,8 @@ export type Issue = {
   escalations: string[];
   mergedInto?: string;
 };
-import { upload, Picker, Photos } from "./ReportFields";
-function Submit({ done }: { done: () => void }) {
-  const [category, choose] = useState<string>(categories[0]),
-    [matches, suggest] = useState<Issue[]>([]);
-  const [point, set] = useState<Point>(),
-    [coords, edit] = useState(["", ""]);
-  function locate(p: Point) {
-    set(p);
-    edit(p.map(String));
-  }
-  const [busy, wait] = useState(false);
-  useEffect(() => {
-    let live = true;
-    suggest([]);
-    const timer = setTimeout(() => {
-      if (point)
-        api
-          .post("/complaints/nearby", {
-            lat: point[0],
-            lng: point[1],
-            category,
-          })
-          .then((r) => {
-            if (live) suggest(r.data);
-          })
-          .catch(failure);
-    }, 400);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [point, category]);
-  return (
-    <form
-      onChange={(e) => {
-        const el = e.target;
-        if (el instanceof HTMLSelectElement && el.name === "category")
-          choose(el.value);
-      }}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const form = e.currentTarget;
-        const { files, anonymous, ...rest } = fields(form);
-        if (!point) return void toast("Choose a location");
-        wait(true);
-        try {
-          const result = await api.post("/complaints", {
-            ...rest,
-            anonymous: !!anonymous,
-            lat: point[0],
-            lng: point[1],
-            photos: await upload(form),
-          });
-          toast("Report submitted · " + result.data.tracking);
-          done();
-        } catch (e) {
-          failure(e);
-        } finally {
-          wait(false);
-        }
-      }}
-    >
-      <h2>Report a local issue</h2>
-      <div className="grid2">
-        <div>
-          <Picker name="category" options={categories} />
-          <Picker name="severity" options={levels} />
-          <label>
-            Ward number
-            <input required name="ward" pattern="[0-9]{1,4}" maxLength={4} />
-          </label>
-          <label>
-            Description
-            <textarea
-              required
-              name="description"
-              minLength={10}
-              maxLength={2000}
-            />
-          </label>
-          <label>
-            Photos · up to 3, 5 MB each
-            <input
-              type="file"
-              name="files"
-              accept="image/png,image/jpeg,image/webp"
-              multiple
-            />
-          </label>
-          <label>
-            <input type="checkbox" name="anonymous" /> Hide my name from staff
-          </label>
-          <p>
-            We retain your account link for tracking. Avoid identifying details
-            in descriptions and photos.
-          </p>
-        </div>
-        <div>
-          <button
-            type="button"
-            onClick={() =>
-              navigator.geolocation?.getCurrentPosition(
-                (p) => locate([p.coords.latitude, p.coords.longitude]),
-                () => toast("Choose a point on the map"),
-              )
-            }
-          >
-            Use my location
-          </button>
-          <MapView points={point ? [point] : []} select={locate} />
-          <p>Click the map or enter coordinates.</p>
-          {["Latitude", "Longitude"].map((x, i) => (
-            <label key={x}>
-              {x}
-              <input
-                type="number"
-                step="any"
-                min={i ? -180 : -90}
-                max={i ? 180 : 90}
-                required
-                value={coords[i]}
-                onChange={(e) => {
-                  const next = [...coords];
-                  next[i] = e.target.value;
-                  edit(next);
-                  const a = Number(next[0]),
-                    b = Number(next[1]);
-                  set(
-                    next.every(Boolean) &&
-                      Math.abs(a) <= 90 &&
-                      Math.abs(b) <= 180
-                      ? [a, b]
-                      : undefined,
-                  );
-                }}
-              />
-            </label>
-          ))}
-        </div>
-      </div>
-      {!!matches.length && (
-        <section>
-          Possible duplicates · same category, active within 150 m. You can
-          still submit a separate issue.
-          {matches.map((m) => (
-            <p key={m.tracking}>
-              {m.tracking} · {m.status}
-            </p>
-          ))}
-        </section>
-      )}
-      <button disabled={busy}>{busy ? "Submitting…" : "Submit report"}</button>
-    </form>
-  );
-}
+import { Submit } from "./ReportForm";
+import { Picker, Photos } from "./ReportFields";
 export function Reports({ user }: { user: Account }) {
   const [creating, create] = useState(false),
     [list, set] = useState<Issue[]>(),
@@ -233,6 +104,7 @@ export function Reports({ user }: { user: Account }) {
         </button>
       )}
       <Inbox revision={revision} />
+      {user.role === "Citizen" && <Following />}
       {user.role === "Admin" && <Rules />}
       {user.role === "Admin" && <Staff units={units} refresh={reload} />}
       {user.role !== "Citizen" && (
@@ -313,6 +185,37 @@ export function Reports({ user }: { user: Account }) {
               {item.severity} {item.anonymous ? "· Anonymous" : ""}
             </b>
             <p>{item.description}</p>
+            <details>
+              <summary>
+                Priority · {item.priority.level}{" "}
+                {item.priorityOverride ? "(admin override)" : ""} ·{" "}
+                {item.priority.score}/100
+              </summary>
+              <p>Suggested level · {item.priority.suggested}</p>
+              {item.priority.factors.map((f) => (
+                <p key={f.label}>
+                  {f.label} +{f.points}
+                </p>
+              ))}
+              <p>
+                Medium starts at 25, High at 50 and Critical at 75. Age adds 3
+                per day up to 15.
+              </p>
+            </details>
+            {item.appeals?.map((a) => (
+              <section key={a._id}>
+                <b>Reopening · {a.decision}</b>
+                <p>
+                  {new Date(a.requestedAt).toLocaleString()} · {a.from} ·{" "}
+                  {a.reason}
+                </p>
+                {a.reviewedAt && (
+                  <p>
+                    {new Date(a.reviewedAt).toLocaleString()} · {a.response}
+                  </p>
+                )}
+              </section>
+            ))}
             <p>
               {item.mergedInto
                 ? "Merged into " + item.mergedInto
@@ -351,7 +254,7 @@ export function Reports({ user }: { user: Account }) {
         <button disabled={page === 1} onClick={() => go(page - 1)}>
           Previous
         </button>
-        {total} reports
+        {total} {total === 1 ? "report" : "reports"}
         <button disabled={page * 10 >= total} onClick={() => go(page + 1)}>
           Next
         </button>

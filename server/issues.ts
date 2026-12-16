@@ -1,6 +1,12 @@
 import { Schema, model } from "mongoose";
 import { randomUUID } from "node:crypto";
-import { categories, levels, states } from "../shared/domain.js";
+import {
+  categories,
+  levels,
+  states,
+  impacts,
+  areas,
+} from "../shared/domain.js";
 import { z } from "zod";
 const reference = (ref: string) => ({ type: Schema.Types.ObjectId, ref });
 const schema = new Schema(
@@ -15,6 +21,32 @@ const schema = new Schema(
     anonymous: Boolean,
     category: { type: String, enum: categories, required: true },
     severity: { type: String, enum: levels, required: true },
+    safety: {
+      type: String,
+      enum: impacts,
+      default: impacts[0],
+      required: true,
+    },
+    area: { type: String, enum: areas, default: areas[0], required: true },
+    priorityOverride: { type: String, enum: levels },
+    appeals: [
+      {
+        reason: { type: String, required: true },
+        requestedAt: { type: Date, default: Date.now },
+        from: String,
+        decision: {
+          type: String,
+          enum: ["Pending", "Approved", "Denied"],
+          default: "Pending",
+        },
+        reviewer: reference("User"),
+        reviewedAt: Date,
+        response: String,
+        priorDue: Date,
+        nextDue: Date,
+        priorResolution: Date,
+      },
+    ],
     description: { type: String, required: true },
     ward: { type: String, required: true },
     location: {
@@ -29,6 +61,10 @@ const schema = new Schema(
     timeline: [
       {
         status: String,
+        assignedTo: String,
+        ward: String,
+        officer: reference("User"),
+        assignedBy: reference("User"),
         remarks: String,
         photos: [String],
         at: { type: Date, default: Date.now },
@@ -43,6 +79,7 @@ const schema = new Schema(
     ],
     due: { type: Date, required: true },
     resolvedAt: Date,
+    missedDeadline: { type: Boolean, default: false },
     escalations: [Date],
     escalated: { type: Boolean, default: false },
   },
@@ -62,6 +99,8 @@ export const position = z.object({
 export const report = position
   .extend({
     severity: z.enum(levels),
+    safety: z.enum(impacts).default(impacts[0]),
+    area: z.enum(areas).default(areas[0]),
     ward: z
       .string()
       .trim()
@@ -90,7 +129,12 @@ export const filters = pagination
   })
   .strict();
 export function criteria(input: unknown) {
-  const { page, sort, from, to, ...rest } = filters.parse(input);
+  const { page, sort, from, to, ...rest } = filters
+    .refine(
+      (v) => !v.from || !v.to || v.from <= v.to,
+      "End date must be on or after start date",
+    )
+    .parse(input);
   return {
     page,
     order: sort === "newest" ? (-1 as const) : (1 as const),

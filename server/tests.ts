@@ -1,3 +1,4 @@
+import { priority } from "./priority.js";
 import sharp from "sharp";
 import { cleanImage } from "./images.js";
 import test from "node:test";
@@ -66,6 +67,8 @@ test("CivicTrack integrated workflow", async (t) => {
   const data = {
     category: "Roads",
     severity: "High",
+    safety: "Possible injury",
+    area: "Street",
     description: "Broken paving on corner",
     ward: "12",
     lng: 77,
@@ -145,7 +148,70 @@ test("CivicTrack integrated workflow", async (t) => {
   assert.equal((await admin.get("/api/notifications")).body.unread, 1);
   await admin.post("/api/notifications/read").expect(200);
   assert.equal((await admin.get("/api/notifications")).body.unread, 0);
+  const getItem = async (agent: typeof citizen) =>
+    (await agent.get("/api/complaints?tracking=" + id).expect(200)).body
+      .items[0];
+  const original = await getItem(citizen);
+  assert.equal(original.priority.score, 51);
+  assert.equal(original.priority.suggested, "High");
+  assert.equal(
+    priority(doc, doc.createdAt.getTime() + 10 * 86400000).score,
+    66,
+  );
+  await citizen
+    .post("/api/complaints")
+    .send({ ...data, safety: "Invalid" })
+    .expect(400);
+  await change(
+    citizen,
+    "Priority",
+    { level: "Critical", remarks: "Danger" },
+    403,
+  );
+  await change(admin, "Priority", { level: "Critical", remarks: " " }, 400);
+  await change(admin, "Priority", {
+    level: "Critical",
+    remarks: "School crossing",
+  });
+  assert.match(
+    (await admin.get("/api/admin/audit")).body[0].detail,
+    /School crossing/,
+  );
+  assert.equal((await getItem(citizen)).priority.level, "Critical");
+  await change(admin, "Priority", { level: null, remarks: "Hazard cleared" });
+  assert.equal((await getItem(citizen)).priority.level, "High");
+  const following = "/api/notifications/following";
+  await admin.put(following).send({ ward: "12" }).expect(403);
+  await other
+    .put(following)
+    .send({ point: { lat: 91, lng: 77 } })
+    .expect(400);
+  await other
+    .put(following)
+    .send({ ward: "12", point: { lat: 20, lng: 77 } })
+    .expect(200);
+  assert.deepEqual((await other.get(following)).body.point, {
+    lat: 20,
+    lng: 77,
+  });
   await change(admin, "Verify");
+  const updates = async () =>
+    (await other.get("/api/notifications")).body.items.map(
+      (n: { message: string }) => n.message,
+    );
+  assert.deepEqual(await updates(), [
+    "Area update · Ward 12 · Roads · Verified",
+  ]);
+  await other.put(following).send({ ward: "12" }).expect(200);
+  await change(
+    admin,
+    "Assign",
+    { department: "000000000000000000000000" },
+    400,
+  );
+  assert.deepEqual((await other.get(following)).body, { ward: "12" });
+  await other.put(following).send({}).expect(200);
+  assert.deepEqual((await other.get(following)).body, {});
   const department = (
     await admin
       .post("/api/admin/departments")
@@ -174,10 +240,40 @@ test("CivicTrack integrated workflow", async (t) => {
   await change(other, "Proof", { photos: [key], remarks: "Fixed" });
   await change(other, "Confirm", {}, 403);
   await change(citizen, "Reopen", { remarks: "Still broken" });
+  const pending = (await getItem(citizen)).appeals[0];
+  assert.equal((await getItem(citizen)).status, "Awaiting confirmation");
+  assert.equal((await getItem(other)).appeals, undefined);
+  await change(citizen, "Confirm", {}, 409);
+  await change(citizen, "Reopen", { remarks: "Duplicate" }, 409);
+  const approve = {
+    request: pending._id,
+    decision: "Approved",
+    remarks: "Inspection needed",
+  };
+  await change(other, "Review", approve, 403);
+  await change(citizen, "Review", approve, 403);
+  await change(admin, "Review", approve);
+  await change(admin, "Review", approve, 409);
+  assert.equal((await getItem(citizen)).status, "In progress");
   await change(other, "Proof", { photos: [key], remarks: "Fixed again" });
   await change(citizen, "Confirm");
-  await change(citizen, "Reopen", { remarks: "Again" }, 409);
+
   assert.equal((await admin.get("/api/admin/audit")).body[0].action, "Confirm");
+  await change(citizen, "Reopen", { remarks: "Again" });
+  const appeal = (await getItem(admin)).appeals[1];
+  await change(admin, "Review", {
+    request: appeal._id,
+    decision: "Denied",
+    remarks: "Repair verified",
+  });
+  const final = await getItem(citizen);
+  assert.equal(final.status, "Resolved");
+  assert.deepEqual(
+    final.appeals.map((a: { decision: string }) => a.decision),
+    ["Approved", "Denied"],
+  );
+  assert.equal(final.appeals[1].reviewer, undefined);
+  assert.equal(final.appeals[1].response, "Repair verified");
   const publicResult = (
     await request(app).get("/api/public?ward=12").expect(200)
   ).body;

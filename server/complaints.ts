@@ -1,4 +1,5 @@
 import { scopeFor, transition, Audit, atomic } from "./workflow.js";
+import { priority } from "./priority.js";
 import { position } from "./issues.js";
 import { nearby, deadline } from "./operations.js";
 import { Router } from "express";
@@ -38,7 +39,14 @@ complaints.get("/", async (req, res) => {
   const scope = scopeFor(u);
   const filter = { ...query, ...scope };
   const items = await Issue.find(filter)
-    .select("-owner " + (u.role === "Citizen" ? "-notes -officer" : ""))
+    .select(
+      "-owner " +
+        (u.role === "Citizen"
+          ? "-notes -officer -appeals.reviewer"
+          : u.role === "Officer"
+            ? "-appeals"
+            : ""),
+    )
     .sort({ createdAt: order, _id: order })
     .skip((page - 1) * 10)
     .limit(10);
@@ -52,7 +60,10 @@ complaints.get("/", async (req, res) => {
     due: { $lt: new Date() },
   });
   res.json({
-    items,
+    items: items.map((item) => ({
+      ...item.toObject(),
+      priority: priority(item),
+    })),
     total: await Issue.countDocuments(filter),
     counts,
     overdue,

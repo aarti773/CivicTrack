@@ -1,5 +1,7 @@
-import { notify } from "./operations.js";
-import { active, radius } from "../shared/domain.js";
+import { priority } from "./priority.js";
+import { alertFollowers } from "./follows.js";
+import { administrators, deadline, notify } from "./operations.js";
+import { active, radius, levels } from "../shared/domain.js";
 import mongoose, { model, Schema } from "mongoose";
 import { z } from "zod";
 import { Department, User } from "./models.js";
@@ -46,6 +48,21 @@ export const action = z.discriminatedUnion("action", [
       photos: z.array(z.string().uuid()).min(1).max(3),
     })
     .strict(),
+  z
+    .object({
+      action: z.literal("Priority"),
+      level: z.enum(levels).nullable(),
+      remarks: text,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("Review"),
+      request: objectId,
+      decision: z.enum(["Approved", "Denied"]),
+      remarks: text,
+    })
+    .strict(),
   z.object({ action: z.literal("Confirm") }).strict(),
   z.object({ action: z.literal("Reopen"), remarks: text }).strict(),
   z.object({ action: z.literal("Note"), remarks: text }).strict(),
@@ -72,7 +89,14 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
     requireThat(
       citizen
         ? u.role === "Citizen"
-        : ["Verify", "Assign", "Deadline", "Merge"].includes(change.action)
+        : [
+              "Verify",
+              "Assign",
+              "Deadline",
+              "Merge",
+              "Priority",
+              "Review",
+            ].includes(change.action)
           ? u.role === "Admin"
           : u.role !== "Citizen",
       "Access denied",
@@ -85,6 +109,14 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
         409,
       );
     const old = issue.status;
+    const pending = issue.appeals.find((a) => a.decision === "Pending");
+    if (pending)
+      requireThat(
+        !["Merge", "Confirm", "Reopen"].includes(change.action),
+        "An appeal is awaiting review",
+        409,
+      );
+    let update = "";
     let detail = "";
     switch (change.action) {
       case "Merge": {
@@ -156,8 +188,54 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
         issue.resolvedAt = new Date();
         break;
       case "Reopen":
-        valid("Awaiting confirmation");
-        issue.status = "In progress";
+        valid("Awaiting confirmation", "Resolved");
+        issue.appeals.push({ reason: change.remarks, from: old });
+        update = "Reopening requested";
+        await administrators(tracking + " · " + update);
+        break;
+      case "Review":
+        requireThat(
+          pending && String(pending._id) === change.request,
+          "Request already reviewed or unavailable",
+          409,
+        );
+        pending.set({
+          reviewer: u._id,
+          reviewedAt: new Date(),
+          decision: change.decision,
+          response: change.remarks,
+        });
+        detail = change.request + " · " + change.decision;
+        update = "Reopening " + change.decision.toLowerCase();
+        if (change.decision === "Approved") {
+          pending.priorDue = issue.due;
+          pending.priorResolution = issue.resolvedAt;
+          pending.nextDue = await deadline(issue.category, issue.severity);
+          if ((issue.resolvedAt ?? new Date()) > issue.due || issue.escalated)
+            issue.missedDeadline = true;
+          issue.due = pending.nextDue;
+          detail +=
+            " · " +
+            pending.priorDue.toISOString() +
+            " → " +
+            issue.due.toISOString();
+          issue.status = "In progress";
+          issue.resolvedAt = undefined;
+          issue.escalated = false;
+          if (issue.officer)
+            await notify(issue.officer, tracking + " · Reopened");
+        }
+        break;
+      case "Priority":
+        valid(...active);
+        detail =
+          priority(issue).level +
+          " → " +
+          (change.level ?? "Automatic") +
+          " · " +
+          change.remarks;
+        issue.priorityOverride = change.level ?? undefined;
+        update = "Priority updated to " + priority(issue).level;
         break;
       case "Note":
         issue.notes.push({ author: u._id, text: change.remarks });
@@ -176,21 +254,29 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
     if (old !== issue.status || change.action === "Assign")
       issue.timeline.push({
         status: issue.status,
-        remarks: "remarks" in change ? change.remarks : undefined,
+        remarks:
+          change.action === "Review"
+            ? "Reopening approved"
+            : "remarks" in change
+              ? change.remarks
+              : undefined,
         photos: "photos" in change ? change.photos : [],
       });
     await issue.save();
+    if (old !== issue.status) await alertFollowers(issue);
     if (change.action !== "Note") {
       const message =
         tracking +
         " · " +
-        (change.action === "Deadline" ? "Deadline updated" : issue.status) +
+        (update ||
+          (change.action === "Deadline" ? "Deadline updated" : issue.status)) +
         (issue.mergedInto ? " into " + issue.mergedInto : "");
       await notify(issue.owner, message);
       if (change.action === "Assign" && issue.officer)
         await notify(issue.officer, message);
-      for (const child of await Issue.find({ mergedInto: tracking }))
-        await notify(child.owner, message);
+      if (!update || old !== issue.status)
+        for (const child of await Issue.find({ mergedInto: tracking }))
+          await notify(child.owner, message);
     }
     await Audit.create({
       actor: issue.anonymous && citizen ? undefined : u._id,

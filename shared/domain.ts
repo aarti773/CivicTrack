@@ -7,6 +7,19 @@ export const categories = [
   "Encroachment",
   "Other",
 ] as const;
+export const impacts = [
+  "Unspecified",
+  "No known risk",
+  "Possible injury",
+  "Immediate danger",
+] as const;
+export const areas = [
+  "Unspecified",
+  "Single site",
+  "Street",
+  "Neighbourhood",
+  "Multiple wards",
+] as const;
 export const levels = ["Low", "Medium", "High", "Critical"] as const;
 export const states = [
   "Reported",

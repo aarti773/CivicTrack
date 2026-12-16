@@ -1,3 +1,4 @@
+import { levels } from "../../shared/domain";
 import { useEffect, useState } from "react";
 import { Account, api, fields, failure, toast } from "./api";
 import type { Issue } from "./Reports";
@@ -165,17 +166,23 @@ export function Actions({
     staff = user.role !== "Citizen",
     s = item.status;
   const [busy, wait] = useState(false);
+  const pending = item.appeals?.find((a) => a.decision === "Pending");
   const choices = [
+    admin && !!pending && "Review",
+    admin && !["Resolved", "Merged"].includes(s) && "Priority",
     admin && s === "Reported" && "Verify",
     admin && ["Verified", "Assigned", "In progress"].includes(s) && "Assign",
     staff && s === "Assigned" && "Start",
     staff && s === "In progress" && "Proof",
-    !staff && s === "Awaiting confirmation" && "Confirm",
-    !staff && s === "Awaiting confirmation" && "Reopen",
+    !staff && !pending && s === "Awaiting confirmation" && "Confirm",
+    !staff &&
+      !pending &&
+      ["Resolved", "Awaiting confirmation"].includes(s) &&
+      "Reopen",
     admin &&
       !["Merged", "Resolved", "Awaiting confirmation"].includes(s) &&
       "Deadline",
-    admin && !["Resolved", "Merged"].includes(s) && "Merge",
+    admin && !pending && !["Resolved", "Merged"].includes(s) && "Merge",
     staff && "Note",
   ].filter((v): v is string => !!v);
   return (
@@ -185,7 +192,15 @@ export function Actions({
       ))}
       {choices.map((action) => (
         <details key={action}>
-          <summary>{action}</summary>
+          <summary>
+            {action === "Reopen"
+              ? "Request reopening"
+              : action === "Review"
+                ? "Review appeal"
+                : action === "Priority"
+                  ? "Override priority"
+                  : action}
+          </summary>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -196,6 +211,9 @@ export function Actions({
                 await api.post("/complaints/" + item.tracking + "/actions", {
                   action,
                   ...rest,
+                  ...(action === "Priority"
+                    ? { level: rest.level || null }
+                    : {}),
                   officer: officer || undefined,
                   due: due ? new Date(String(due)).toISOString() : undefined,
                   photos: files ? await upload(f) : undefined,
@@ -209,6 +227,30 @@ export function Actions({
               }
             }}
           >
+            {action === "Priority" && (
+              <label>
+                Effective priority
+                <select name="level" defaultValue={item.priorityOverride ?? ""}>
+                  <option value="">Use suggested priority</option>
+                  {levels.map((l) => (
+                    <option key={l}>{l}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {action === "Review" && (
+              <>
+                <input type="hidden" name="request" value={pending?._id} />
+                <label>
+                  Decision
+                  <select required name="decision" defaultValue="">
+                    <option value="">Choose a decision</option>
+                    <option>Approved</option>
+                    <option>Denied</option>
+                  </select>
+                </label>
+              </>
+            )}
             {action === "Assign" && (
               <>
                 <label>
@@ -250,14 +292,24 @@ export function Actions({
                 />
               </label>
             )}
-            {["Proof", "Note", "Reopen"].includes(action) && (
+            {["Proof", "Note", "Reopen", "Priority", "Review"].includes(
+              action,
+            ) && (
               <label>
-                {action === "Reopen" ? "Reason" : "Remarks"}
+                {["Reopen", "Priority", "Review"].includes(action)
+                  ? "Reason"
+                  : "Remarks"}
                 <textarea name="remarks" required minLength={3} />
               </label>
             )}
             <button disabled={busy}>
-              {action === "Confirm" ? "Confirm resolution" : action}
+              {action === "Confirm"
+                ? "Confirm resolution"
+                : action === "Reopen"
+                  ? "Send request"
+                  : action === "Review"
+                    ? "Save decision"
+                    : action}
             </button>
           </form>
         </details>

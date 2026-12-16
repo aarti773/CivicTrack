@@ -1,8 +1,10 @@
+import { follows } from "./follows.js";
 import { Router } from "express";
 import { guard } from "./auth.js";
 import { Notice } from "./operations.js";
 import { pagination } from "./issues.js";
 export const alerts = Router();
+alerts.use("/following", follows);
 alerts.use(guard());
 alerts.get("/", async (req, res) => {
   const recipient = res.locals.user.id,
