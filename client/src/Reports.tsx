@@ -1,3 +1,4 @@
+import { Inbox, Rules } from "./Inbox";
 import { useState, useEffect } from "react";
 import { Actions, Staff, Unit } from "./Staff";
 import { categories, states, levels, Status } from "../../shared/domain";
@@ -19,62 +20,10 @@ export type Issue = {
   escalations: string[];
   mergedInto?: string;
 };
-export async function upload(form: HTMLFormElement) {
-  const files = Array.from(
-    (form.elements.namedItem("files") as HTMLInputElement).files || [],
-  );
-  if (files.length > 3 || files.some((f) => f.size > 5242880))
-    throw Error("Choose up to three photos of at most 5 MB each");
-  return Promise.all(
-    files.map(async (photo) => {
-      const data = new FormData();
-      data.append("photo", photo);
-      return (await api.post("/images", data)).data.key as string;
-    }),
-  );
-}
-export function Photos({ ids }: { ids: string[] }) {
-  return (
-    <div className="row">
-      {ids.map((id) => (
-        <a
-          key={id}
-          target="_blank"
-          rel="noreferrer"
-          href={api.defaults.baseURL + "/images/" + id}
-        >
-          <img
-            alt="Issue evidence"
-            className="w-28 rounded-lg"
-            src={api.defaults.baseURL + "/images/" + id}
-          />
-        </a>
-      ))}
-    </div>
-  );
-}
-export function Picker({
-  name,
-  options,
-  empty,
-}: {
-  name: string;
-  options: readonly string[];
-  empty?: string;
-}) {
-  return (
-    <label className="capitalize">
-      {name}
-      <select name={name}>
-        {empty && <option value="">{empty}</option>}
-        {options.map((x) => (
-          <option key={x}>{x}</option>
-        ))}
-      </select>
-    </label>
-  );
-}
+import { upload, Picker, Photos } from "./ReportFields";
 function Submit({ done }: { done: () => void }) {
+  const [category, choose] = useState<string>(categories[0]),
+    [matches, suggest] = useState<Issue[]>([]);
   const [point, set] = useState<Point>(),
     [coords, edit] = useState(["", ""]);
   function locate(p: Point) {
@@ -82,8 +31,34 @@ function Submit({ done }: { done: () => void }) {
     edit(p.map(String));
   }
   const [busy, wait] = useState(false);
+  useEffect(() => {
+    let live = true;
+    suggest([]);
+    const timer = setTimeout(() => {
+      if (point)
+        api
+          .post("/complaints/nearby", {
+            lat: point[0],
+            lng: point[1],
+            category,
+          })
+          .then((r) => {
+            if (live) suggest(r.data);
+          })
+          .catch(failure);
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [point, category]);
   return (
     <form
+      onChange={(e) => {
+        const el = e.target;
+        if (el instanceof HTMLSelectElement && el.name === "category")
+          choose(el.value);
+      }}
       onSubmit={async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
@@ -185,6 +160,17 @@ function Submit({ done }: { done: () => void }) {
           ))}
         </div>
       </div>
+      {!!matches.length && (
+        <section>
+          Possible duplicates · same category, active within 150 m. You can
+          still submit a separate issue.
+          {matches.map((m) => (
+            <p key={m.tracking}>
+              {m.tracking} · {m.status}
+            </p>
+          ))}
+        </section>
+      )}
       <button disabled={busy}>{busy ? "Submitting…" : "Submit report"}</button>
     </form>
   );
@@ -246,7 +232,8 @@ export function Reports({ user }: { user: Account }) {
           {creating ? "Cancel" : "+ Report issue"}
         </button>
       )}
-
+      <Inbox revision={revision} />
+      {user.role === "Admin" && <Rules />}
       {user.role === "Admin" && <Staff units={units} refresh={reload} />}
       {user.role !== "Citizen" && (
         <div className="row">

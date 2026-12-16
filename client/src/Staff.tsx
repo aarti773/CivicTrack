@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Account, api, fields, failure, toast } from "./api";
-import { Issue, upload } from "./Reports";
+import type { Issue } from "./Reports";
+import { upload } from "./ReportFields";
 export type Unit = { _id: string; name: string };
 export function Staff({
   units,

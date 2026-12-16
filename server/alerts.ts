@@ -7,11 +7,13 @@ alerts.use(guard());
 alerts.get("/", async (req, res) => {
   const recipient = res.locals.user.id,
     { page } = pagination.strict().parse(req.query);
+  const items = await Notice.find({ recipient })
+    .sort({ _id: -1 })
+    .skip((page - 1) * 20)
+    .limit(21);
   res.json({
-    items: await Notice.find({ recipient })
-      .sort({ _id: -1 })
-      .skip((page - 1) * 20)
-      .limit(20),
+    items: items.slice(0, 20),
+    hasNext: items.length > 20,
     unread: await Notice.countDocuments({ recipient, read: false }),
   });
 });
