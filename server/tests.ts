@@ -1,4 +1,5 @@
 import { sendStatus } from "./mail.js";
+import handler from "../api/index.js";
 import { configuration } from "./config.js";
 import { priority } from "./priority.js";
 import sharp from "sharp";
@@ -64,10 +65,14 @@ test("CivicTrack integrated workflow", async (t) => {
     await mongoose.disconnect();
     await db.stop();
   });
-  await mongoose.connect(db.getUri());
+  process.env.MONGODB_URI = db.getUri();
+  process.env.CLIENT_ORIGIN = "https://example.org";
+  process.env.NODE_ENV = "test";
+  await request(handler).get("/api/public?path=public&ward=14").expect(200);
+  await request(handler).get("/api/public?path=public&extra=1").expect(400);
   await request(app).get("/api/ready").expect(200);
   app.locals.temporaryPhotos = true;
-  const citizen = request.agent(app);
+  const citizen = request.agent(handler);
   const bytes = await sharp({
     create: { width: 40, height: 40, channels: 3, background: "navy" },
   })
@@ -111,6 +116,9 @@ test("CivicTrack integrated workflow", async (t) => {
     .send({ ...login, password: "wrong password" })
     .expect(401);
   await citizen.post("/api/auth/login").send(login).expect(200);
+  await citizen.get("/api/complaints?path=complaints&page=1").expect(200);
+  await citizen.get("/api/notifications?path=notifications&page=1").expect(200);
+  await citizen.get("/api/complaints?path=complaints&page=0").expect(400);
   const me = (await citizen.get("/api/auth/me").expect(200)).body;
   assert.equal(me.role, "Citizen");
   assert.equal(me.password, undefined);
