@@ -1,3 +1,5 @@
+import { timingSafeEqual } from "node:crypto";
+import { escalate } from "./worker.js";
 import mongoose from "mongoose";
 import { images } from "./images.js";
 import { complaints } from "./complaints.js";
@@ -36,6 +38,21 @@ app.use((req, res, next) => {
   }
   res.set("Cache-Control", "no-store");
   next();
+});
+app.post("/api/jobs/escalate", async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  const token = Buffer.from(req.get("authorization") ?? "");
+  const expected = Buffer.from("Bearer " + secret);
+  if (
+    !secret ||
+    secret.length < 32 ||
+    token.length !== expected.length ||
+    !timingSafeEqual(token, expected)
+  ) {
+    res.sendStatus(401);
+    return;
+  }
+  res.json({ escalated: await escalate() });
 });
 app.use("/api/auth", auth);
 app.use("/api/notifications", alerts);

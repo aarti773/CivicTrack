@@ -9,5 +9,5 @@
     "jsx": "react-jsx",
     "types": ["vite/client", "node"]
   },
-  "include": ["server/*.ts", "client/src", "client/vite.config.ts"]
+  "include": ["api/*.ts", "server/*.ts", "client/src", "client/vite.config.ts"]
 }

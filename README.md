@@ -102,3 +102,9 @@ Forgot password accepts an email and returns the same response for existing and 
 - Before launch verify authentication cookies, Atlas transactions and indexes, storage credentials, signed photo retrieval and scheduled alerts in staging. Review map provider capacity and terms. Configure a production tile service if needed. The API and worker require a persistent process.
 - Real deployment, load testing, live email delivery checks, retention automation and removal of orphaned uploads are outstanding. Review the [privacy checklist](docs/privacy.md) before handling real resident data.
 
+### Alternative single-project Vercel deployment
+
+Import the repository root. Leave VITE_API_URL unset so the client uses /api on its own origin. The root vercel.json routes API requests to api/index.ts. Set CLIENT_ORIGIN to the exact production HTTPS origin and configure the backend secrets in Vercel. Set RUN_WORKER=false. The function reuses its database connection and does not run the persistent timer.
+
+Generate a separate random CRON_SECRET of at least 32 characters. Configure an external scheduler to POST /api/jobs/escalate every minute with an Authorization header containing `Bearer <CRON_SECRET>`. Keep the secret out of URLs and client variables. Monitor failed runs. Confirm /api/ready, sign-in, photo uploads up to 5 MiB, and one overdue test report before launch. Verify the provider's request size settings and configure a shared rate limiter across function instances.
+

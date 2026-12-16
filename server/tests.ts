@@ -210,7 +210,17 @@ test("CivicTrack integrated workflow", async (t) => {
     .send({ action: "Merge", target: id })
     .expect(200);
   await Issue.updateOne({ tracking: id }, { due: new Date(0) });
-  assert.equal(await escalate(), 1);
+  const job = () => request(app).post("/api/jobs/escalate");
+  delete process.env.CRON_SECRET;
+  await job().expect(401);
+  process.env.CRON_SECRET = "x".repeat(40);
+  await job()
+    .set("Authorization", "Bearer " + "y".repeat(40))
+    .expect(401);
+  await job()
+    .set("Authorization", "Bearer " + process.env.CRON_SECRET)
+    .expect(200, { escalated: 1 });
+  delete process.env.CRON_SECRET;
   assert.equal(await escalate(), 0);
   assert.equal((await admin.get("/api/notifications")).body.unread, 1);
   await admin.post("/api/notifications/read").expect(200);
