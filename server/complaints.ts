@@ -1,3 +1,4 @@
+import { sendStatus } from "./mail.js";
 import { scopeFor } from "./access.js";
 import { transition, Audit, atomic } from "./workflow.js";
 import { Zone, suggest } from "./routing.js";
@@ -78,5 +79,14 @@ complaints.get("/", async (req, res) => {
   });
 });
 complaints.post("/:tracking/actions", async (req, res) => {
-  res.json(await transition(res.locals.user, req.params.tracking, req.body));
+  const { status, emailOwner } = await transition(
+    res.locals.user,
+    req.params.tracking,
+    req.body,
+  );
+  res.json({ status });
+  if (emailOwner)
+    void sendStatus(emailOwner, req.params.tracking, status).catch(() =>
+      console.warn("Status email unavailable"),
+    );
 });

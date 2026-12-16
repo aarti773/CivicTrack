@@ -1,3 +1,5 @@
+import { sendStatus } from "./mail.js";
+import { configuration } from "./config.js";
 import { priority } from "./priority.js";
 import sharp from "sharp";
 import { cleanImage } from "./images.js";
@@ -6,12 +8,42 @@ import assert from "node:assert/strict";
 import request from "supertest";
 import { escalate } from "./worker.js";
 import { Issue, report } from "./issues.js";
-import { Photo } from "./images.js";
+
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { app } from "./app.js";
 import { User } from "./models.js";
+delete process.env.RESEND_API_KEY;
 process.env.JWT_SECRET = "a".repeat(40);
+test("Reject insecure production configuration and redact credentials", () => {
+  const env = {
+    NODE_ENV: "production",
+    CLIENT_ORIGIN: "https://app.example.org",
+    JWT_SECRET: "a".repeat(40),
+    CLOUDINARY_URL: "cloudinary://key:temporary@account",
+    MONGODB_URI: "mongodb://example.invalid/demo",
+  };
+  assert.equal(configuration(env).RUN_WORKER, "false");
+  assert.throws(
+    () => configuration({ ...env, CLIENT_ORIGIN: "http://app.example.org" }),
+    /HTTPS/,
+  );
+  assert.throws(
+    () => configuration({ ...env, CLOUDINARY_URL: "" }),
+    /CLOUDINARY_URL/,
+  );
+  assert.throws(
+    () => configuration({ ...env, TRUST_PROXY_HOPS: "-1" }),
+    /TRUST_PROXY_HOPS/,
+  );
+  assert.throws(
+    () => configuration({ ...env, JWT_SECRET: "short" }),
+    (e) =>
+      e instanceof Error &&
+      !e.message.includes("short") &&
+      e.message.includes("JWT_SECRET"),
+  );
+});
 test("Image conversion strips metadata and rejects mismatched MIME", async () => {
   const buffer = await sharp({
     create: { width: 12, height: 12, channels: 3, background: "red" },
@@ -26,13 +58,32 @@ test("Image conversion strips metadata and rejects mismatched MIME", async () =>
   await assert.rejects(cleanImage({ ...file, mimetype: "image/jpeg" }));
 });
 test("CivicTrack integrated workflow", async (t) => {
+  await request(app).get("/api/ready").expect(503);
   const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   t.after(async () => {
     await mongoose.disconnect();
     await db.stop();
   });
   await mongoose.connect(db.getUri());
+  await request(app).get("/api/ready").expect(200);
+  app.locals.temporaryPhotos = true;
   const citizen = request.agent(app);
+  const bytes = await sharp({
+    create: { width: 40, height: 40, channels: 3, background: "navy" },
+  })
+    .png()
+    .toBuffer();
+  async function uploadPhoto(agent: typeof citizen) {
+    const response = await agent
+      .post("/api/images")
+      .attach("photo", bytes, "evidence.png")
+      .expect(201);
+    return response.body.key as string;
+  }
+  await request(app)
+    .post("/api/images")
+    .attach("photo", bytes, "test.png")
+    .expect(401);
   await request(app)
     .post("/api/auth/register")
     .set("Origin", "https://untrusted.invalid")
@@ -63,6 +114,7 @@ test("CivicTrack integrated workflow", async (t) => {
   const me = (await citizen.get("/api/auth/me").expect(200)).body;
   assert.equal(me.role, "Citizen");
   assert.equal(me.password, undefined);
+  assert.equal(me.version, undefined);
   await citizen.patch("/api/auth/me").send({ name: "Sam Lee" }).expect(200);
   const data = {
     category: "Roads",
@@ -84,8 +136,14 @@ test("CivicTrack integrated workflow", async (t) => {
     .post("/api/images")
     .attach("photo", Buffer.from("invalid"), "image.png")
     .expect(400);
-  const id = (await citizen.post("/api/complaints").send(data).expect(201)).body
-    .tracking;
+  const sourcePhoto = await uploadPhoto(citizen);
+  await citizen.get("/api/images/" + sourcePhoto).expect(404);
+  const id = (
+    await citizen
+      .post("/api/complaints")
+      .send({ ...data, photos: [sourcePhoto] })
+      .expect(201)
+  ).body.tracking;
   const result = (await citizen.get("/api/complaints").expect(200)).body
     .items[0];
   assert.equal(result.tracking, id);
@@ -99,6 +157,15 @@ test("CivicTrack integrated workflow", async (t) => {
     .expect(201);
   await other.post("/api/auth/login").send(second).expect(200);
   assert.equal((await other.get("/api/complaints")).body.total, 0);
+  await citizen
+    .get("/api/images/" + sourcePhoto)
+    .expect("Content-Type", /image\/jpeg/)
+    .expect(200);
+  await other.get("/api/images/" + sourcePhoto).expect(404);
+  await other
+    .post("/api/complaints")
+    .send({ ...data, photos: [sourcePhoto] })
+    .expect(400);
   const admin = request.agent(app),
     adminLogin = { ...login, email: "admin@example.org" };
   await admin
@@ -282,8 +349,17 @@ test("CivicTrack integrated workflow", async (t) => {
     ["16", "12"],
   );
   assert.equal(history[1].officer, officer);
+  await admin
+    .patch("/api/admin/users/" + officer)
+    .send({ department, disabled: true })
+    .expect(409);
+  await citizen.get("/api/admin/departments").expect(403);
   assert.equal((await getItem(citizen)).timeline.at(-1).officer, undefined);
   const workloads = (await admin.get("/api/admin/departments")).body;
+  assert.deepEqual(
+    workloads.find((d: { _id: string }) => d._id === department).officers,
+    [{ _id: officer, name: "Alex" }],
+  );
   assert.equal(
     workloads.find((d: { _id: string }) => d._id === department).workload,
     1,
@@ -316,10 +392,16 @@ test("CivicTrack integrated workflow", async (t) => {
     (await citizen.get("/api/complaints")).body.items[0].notes,
     undefined,
   );
-  const key = crypto.randomUUID();
-  await change(other, "Proof", { photos: [key], remarks: "Fixed" }, 400);
-  await Photo.create({ key, owner: officer });
+  const key = await uploadPhoto(other);
+  await change(
+    other,
+    "Proof",
+    { photos: [sourcePhoto], remarks: "Fixed" },
+    400,
+  );
   await change(other, "Proof", { photos: [key], remarks: "Fixed" });
+  const proof = await citizen.get("/api/images/" + key).expect(200);
+  assert.equal((await sharp(proof.body).metadata()).format, "jpeg");
   await change(other, "Confirm", {}, 403);
   await change(citizen, "Reopen", { remarks: "Still broken" });
   const pending = (await getItem(citizen)).appeals[0];
@@ -335,6 +417,11 @@ test("CivicTrack integrated workflow", async (t) => {
   await change(other, "Review", approve, 403);
   await change(citizen, "Review", approve, 403);
   await change(admin, "Review", approve);
+  const renewed = await getItem(citizen);
+  assert.equal(Date.parse(renewed.appeals[0].priorDue), 0);
+  assert.equal(renewed.appeals[0].nextDue, renewed.due);
+  assert.ok(Math.abs(Date.parse(renewed.due) - Date.now() - 7200000) < 30000);
+  assert.equal(await escalate(), 0);
   await change(admin, "Review", approve, 409);
   assert.equal((await getItem(citizen)).status, "In progress");
   await change(other, "Proof", { photos: [key], remarks: "Fixed again" });
@@ -359,6 +446,8 @@ test("CivicTrack integrated workflow", async (t) => {
   await admin.delete(areas + "/" + areaId).expect(200);
   assert.deepEqual((await admin.get(areas)).body, []);
   const final = await getItem(citizen);
+  assert.equal(final.due, renewed.due);
+  assert.equal(final.escalations.length, 1);
   assert.equal(final.status, "Resolved");
   assert.deepEqual(
     final.appeals.map((a: { decision: string }) => a.decision),
@@ -366,6 +455,9 @@ test("CivicTrack integrated workflow", async (t) => {
   );
   assert.equal(final.appeals[1].reviewer, undefined);
   assert.equal(final.appeals[1].response, "Repair verified");
+  await request(app)
+    .get("/api/public?from=2025-09-01&to=2025-01-01")
+    .expect(400);
   const publicResult = (
     await request(app).get("/api/public?ward=12").expect(200)
   ).body;
@@ -410,6 +502,88 @@ test("CivicTrack integrated workflow", async (t) => {
   assert.equal(sample.hours, 2);
   assert.equal(sample.compliance, 100);
   assert.equal(sample.reopened, 0);
+  await t.test(
+    "Email verification, consent and single-use password recovery",
+    async (t) => {
+      process.env.RESEND_API_KEY = "re_test_only";
+      t.after(() => {
+        delete process.env.RESEND_API_KEY;
+      });
+      const messages: string[] = [];
+      t.mock.method(
+        globalThis,
+        "fetch",
+        async (_: unknown, options: RequestInit) => {
+          messages.push(JSON.parse(String(options.body)).text);
+          return new Response("{}", { status: 200 });
+        },
+      );
+      const person = request.agent(app);
+      const email = "mail-test@example.org",
+        password = "temporary-fixture";
+      await person
+        .post("/api/auth/register")
+        .send({ name: "Recovery tester", email, password })
+        .expect(201);
+      await person
+        .post("/api/auth/login")
+        .send({ email, password })
+        .expect(200);
+      const id = (await person.get("/api/auth/me")).body._id;
+      const enable = "/api/auth/email-updates";
+      await person.patch(enable).send({ enabled: true }).expect(403);
+      await person.post("/api/auth/verification").expect(200);
+      const listed = (
+        await admin.get("/api/admin/users").query({ email }).expect(200)
+      ).body.users[0];
+      assert.equal(listed.email, email);
+      for (const field of [
+        "verify",
+        "reset",
+        "version",
+        "password",
+        "emailUpdates",
+      ])
+        assert.equal(field in listed, false);
+      const token = () => messages.at(-1)!.match(/[a-f0-9]{32}/)![0];
+      const code = token();
+      await person.post("/api/auth/verify").send({ code }).expect(200);
+      await person.post("/api/auth/verify").send({ code }).expect(400);
+      await sendStatus(id, "CT-12345678", "Verified");
+      assert.equal(messages.length, 1);
+      await person.patch(enable).send({ enabled: true }).expect(200);
+      await sendStatus(id, "CT-12345678", "Assigned");
+      assert.match(messages[1], /Assigned/);
+      await person.patch(enable).send({ enabled: false }).expect(200);
+      await sendStatus(id, "CT-12345678", "Resolved");
+      assert.equal(messages.length, 2);
+      const forgot = "/api/auth/forgot",
+        reset = "/api/auth/reset";
+      await person
+        .post(forgot)
+        .send({ email: "absent@example.org" })
+        .expect(202);
+      async function getCode() {
+        const before = messages.length;
+        await person.post(forgot).send({ email }).expect(202);
+        for (let i = 0; i < 100 && before === messages.length; i++)
+          await new Promise((r) => setTimeout(r, 10));
+        assert.equal(messages.length, before + 1);
+        return { email, password: "updated-fixture", code: token() };
+      }
+      const expired = await getCode();
+      await User.updateOne({ email }, { $set: { "reset.until": new Date(0) } });
+      await person.post(reset).send(expired).expect(400);
+      const valid = await getCode();
+      await person.post(reset).send(valid).expect(200);
+      await person.post(reset).send(valid).expect(400);
+      await person.get("/api/auth/me").expect(401);
+      await person
+        .post("/api/auth/login")
+        .send({ email, password: valid.password })
+        .expect(200);
+    },
+  );
   await citizen.post("/api/auth/logout").expect(200);
   await citizen.get("/api/auth/me").expect(401);
 });

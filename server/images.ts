@@ -6,11 +6,17 @@ import { v2 as cloud } from "cloudinary";
 import { randomUUID } from "node:crypto";
 import { Schema, model } from "mongoose";
 import { guard, requireThat } from "./auth.js";
+import { scopeFor } from "./access.js";
+import { z } from "zod";
 import { Issue } from "./issues.js";
 export const Photo = model(
   "Photo",
   new Schema(
-    { key: { type: String, unique: true }, owner: Schema.Types.ObjectId },
+    {
+      key: { type: String, unique: true },
+      owner: { type: Schema.Types.ObjectId, required: true },
+      temporaryBytes: { type: Buffer, select: false },
+    },
     { timestamps: true },
   ),
 );
@@ -43,7 +49,12 @@ export async function cleanImage(file: Express.Multer.File) {
       withoutEnlargement: true,
     })
     .jpeg()
-    .toBuffer();
+    .toBuffer()
+    .catch(() => {
+      throw Object.assign(new Error("The image is damaged or incomplete"), {
+        httpStatus: 400,
+      });
+    });
 }
 images.post(
   "/",
@@ -56,38 +67,60 @@ images.post(
   async (req, res) => {
     requireThat(req.file, "Choose a photograph");
     const buffer = await cleanImage(req.file);
+    const key = randomUUID();
+    if (
+      req.app.locals.temporaryPhotos === true &&
+      process.env.NODE_ENV !== "production"
+    ) {
+      await Photo.create({
+        key,
+        owner: res.locals.user.id,
+        temporaryBytes: buffer,
+      });
+      res.status(201).json({ key });
+      return;
+    }
     requireThat(
       process.env.CLOUDINARY_URL,
       "Image storage is not configured",
       503,
     );
-    const key = randomUUID();
     await cloud.uploader.upload(
       "data:image/jpeg;base64," + buffer.toString("base64"),
-      { public_id: key, type: "authenticated", overwrite: false },
+      {
+        public_id: key,
+        asset_folder: "CivicTrack",
+        type: "authenticated",
+        overwrite: false,
+      },
     );
     await Photo.create({ key, owner: res.locals.user.id });
     res.status(201).json({ key });
   },
 );
 images.get("/:key", async (req, res) => {
-  const { key } = req.params,
-    u = res.locals.user;
-  const scope =
-    u.role === "Citizen"
-      ? { owner: u.id }
-      : u.role === "Officer"
-        ? {
-            department: u.department,
-            $or: [{ officer: null }, { officer: u._id }],
-          }
-        : {};
+  const key = z.string().uuid().parse(req.params.key);
+  const scope = scopeFor(res.locals.user);
   requireThat(
     await Issue.exists({
       $and: [scope, { $or: [{ photos: key }, { "timeline.photos": key }] }],
     }),
     "Photo unavailable",
     404,
+  );
+  if (
+    req.app.locals.temporaryPhotos === true &&
+    process.env.NODE_ENV !== "production"
+  ) {
+    const photo = await Photo.findOne({ key }).select("+temporaryBytes");
+    requireThat(photo?.temporaryBytes, "Photo unavailable", 404);
+    res.type("image/jpeg").send(photo.temporaryBytes);
+    return;
+  }
+  requireThat(
+    process.env.CLOUDINARY_URL,
+    "Image storage is not configured",
+    503,
   );
   res.redirect(
     cloud.utils.private_download_url(key, "jpg", {

@@ -8,8 +8,10 @@
     "build": "npm run check && vite build client && tsc -p server",
     "test": "tsx --test server/tests.ts",
     "start": "node server/dist/server/index.js",
+    "demo": "node scripts/demo.mjs",
+    "browser": "node tests/browser.mjs",
     "admin": "tsx server/bootstrap.ts",
-    "format": "prettier --write client/src server/*.ts"
+    "format": "prettier --write client/src server/*.ts shared/*.ts tests/*.mjs client/vite.config.ts client/index.html tsconfig.json server/tsconfig.json"
   },
   "dependencies": {
     "axios": "^1.22.0",

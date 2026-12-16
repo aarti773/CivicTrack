@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { images } from "./images.js";
 import { complaints } from "./complaints.js";
 import { admin } from "./admin.js";
@@ -42,15 +43,28 @@ app.use("/api/public", dashboard);
 app.use("/api/admin", admin);
 app.use("/api/images", images);
 app.use("/api/complaints", complaints);
+app.get("/api/ready", async (_, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) throw Error();
+    await mongoose.connection.db!.command({ ping: 1 }, { timeoutMS: 2000 });
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ ok: false });
+  }
+});
 app.get("/api/health", (_, res) => res.json({ ok: true }));
 app.use((_, res) => res.status(404).json({ error: "Route not found" }));
 const errors: ErrorRequestHandler = (err, _, res, next) => {
   if (err instanceof ZodError) {
+    res.status(400).json({
+      error: err.issues[0].path.join(".") + " " + err.issues[0].message,
+    });
+    return;
+  }
+  if (err.name === "VersionError") {
     res
-      .status(400)
-      .json({
-        error: err.issues[0].path.join(".") + " " + err.issues[0].message,
-      });
+      .status(409)
+      .json({ error: "Report updated by another user. Refresh and retry." });
     return;
   }
   if (err.code === 11000) {

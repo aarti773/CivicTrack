@@ -23,6 +23,9 @@ export type Account = {
   email: string;
   role: "Citizen" | "Admin" | "Officer";
   disabled: boolean;
+  verified?: boolean;
+  emailUpdates?: boolean;
+  mailEnabled?: boolean;
   department?: string;
 };
 export const toast = (message: string) =>

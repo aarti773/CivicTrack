@@ -81,6 +81,7 @@ admin.get("/users", async (req, res) => {
   const query = email ? { email: email.toLowerCase() } : {};
   res.json({
     users: await User.find(query)
+      .select("name email role department disabled verified")
       .sort({ _id: -1 })
       .skip((page - 1) * 20)
       .limit(20),
@@ -149,6 +150,8 @@ admin.patch("/users/:id", async (req, res) => {
       department: data.department,
       disabled: data.disabled,
       version: user.version + 1,
+      reset: undefined,
+      verify: undefined,
     });
     await user.save();
     await Audit.create({

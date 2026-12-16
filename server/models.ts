@@ -10,6 +10,16 @@ export const User = model(
       password: { type: String, required: true, select: false },
       role: { type: String, enum: roles, default: "Citizen", required: true },
       department: ref("Department"),
+      verified: { type: Boolean, default: false },
+      emailUpdates: { type: Boolean, default: false },
+      verify: {
+        type: new Schema({ hash: String, until: Date }, { _id: false }),
+        select: false,
+      },
+      reset: {
+        type: new Schema({ hash: String, until: Date }, { _id: false }),
+        select: false,
+      },
       disabled: { type: Boolean, default: false },
       version: { type: Number, default: 0, required: true },
     },

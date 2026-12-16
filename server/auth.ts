@@ -1,3 +1,4 @@
+import { digest, mailEnabled, issueCode } from "./mail.js";
 import { Router, RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
@@ -59,6 +60,87 @@ const cookie = {
   sameSite: "lax" as const,
   path: "/api",
 };
+const mailLimit = rateLimit({
+  windowMs: 900000,
+  limit: 12,
+  message: { error: "Try again later" },
+});
+const code = z
+  .string()
+  .trim()
+  .regex(/^[a-f0-9]{32}$/);
+auth.post("/forgot", mailLimit, async (req, res) => {
+  const { email } = credentials.pick({ email: true }).parse(req.body);
+  requireThat(
+    mailEnabled(),
+    "Email recovery is unavailable in this environment",
+    503,
+  );
+  res.status(202).json({ ok: true });
+  void issueCode(email, "reset").catch(() =>
+    console.warn("Recovery request failed"),
+  );
+});
+auth.post("/reset", mailLimit, async (req, res) => {
+  const data = credentials.extend({ code }).parse(req.body);
+  const password = await bcrypt.hash(data.password, 12);
+  const result = await User.updateOne(
+    {
+      email: data.email,
+      disabled: false,
+      "reset.hash": digest(data.code),
+      "reset.until": { $gt: new Date() },
+    },
+    {
+      $set: { password, verified: true },
+      $unset: { reset: 1, verify: 1 },
+      $inc: { version: 1 },
+    },
+  );
+  requireThat(result.modifiedCount, "Invalid or expired code");
+  res.json({ ok: true });
+});
+auth.post("/verification", mailLimit, guard(), async (_, res) => {
+  requireThat(
+    await issueCode(res.locals.user.email, "verify"),
+    "Could not send a code. Check email settings or retry in one minute.",
+    503,
+  );
+  res.json({ ok: true });
+});
+auth.post("/verify", mailLimit, guard(), async (req, res) => {
+  const data = z.object({ code }).strict().parse(req.body);
+  const user = await User.findOneAndUpdate(
+    {
+      _id: res.locals.user.id,
+      disabled: false,
+      "verify.hash": digest(data.code),
+      "verify.until": { $gt: new Date() },
+    },
+    { $set: { verified: true }, $unset: { verify: 1 } },
+    { returnDocument: "after" },
+  );
+  requireThat(user, "Invalid or expired code");
+  res.json(profile(user));
+});
+auth.patch("/email-updates", guard(), async (req, res) => {
+  const { enabled } = z
+    .object({ enabled: z.boolean() })
+    .strict()
+    .parse(req.body);
+  requireThat(
+    !enabled || (mailEnabled() && res.locals.user.verified),
+    "Verify your email first",
+    403,
+  );
+  const user = await User.findByIdAndUpdate(
+    res.locals.user.id,
+    { $set: { emailUpdates: enabled } },
+    { returnDocument: "after" },
+  );
+  requireThat(user, "Account unavailable", 404);
+  res.json(profile(user));
+});
 auth.post("/register", limit, async (req, res) => {
   const data = credentials.extend({ name: label }).parse(req.body);
   await User.create({
@@ -90,14 +172,27 @@ auth.post("/logout", guard(), async (req, res) => {
   await User.updateOne({ _id: res.locals.user.id }, { $inc: { version: 1 } });
   res.clearCookie("session", cookie).json({ ok: true });
 });
-auth.get("/me", guard(), (_, res) => res.json(res.locals.user));
+function profile(user: InstanceType<typeof User>) {
+  const { _id, name, role, email, department } = user;
+  return {
+    _id,
+    name,
+    email,
+    role,
+    department,
+    verified: !!user.verified,
+    emailUpdates: !!user.emailUpdates,
+    mailEnabled: mailEnabled(),
+  };
+}
+auth.get("/me", guard(), (_, res) => res.json(profile(res.locals.user)));
 auth.patch("/me", guard(), async (req, res) => {
   const { name } = z.object({ name: label }).strict().parse(req.body);
-  res.json(
-    await User.findByIdAndUpdate(
-      res.locals.user.id,
-      { name },
-      { returnDocument: "after" },
-    ),
+  const user = await User.findByIdAndUpdate(
+    res.locals.user.id,
+    { name },
+    { returnDocument: "after" },
   );
+  requireThat(user, "Account unavailable", 404);
+  res.json(profile(user));
 });

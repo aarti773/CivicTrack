@@ -1,3 +1,4 @@
+import { Recovery, EmailSettings } from "./Email";
 import { Reports } from "./Reports";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -9,6 +10,7 @@ function App() {
   const [user, set] = useState<Account | null>(),
     [page, go] = useState("Home"),
     [dark, toggle] = useState(localStorage.theme === "dark"),
+    [busy, wait] = useState(false),
     [message, say] = useState("");
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -104,28 +106,36 @@ function App() {
         ) : user === undefined ? (
           "Loading…"
         ) : page === "Profile" && user ? (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                set(
-                  (await api.patch("/auth/me", fields(e.currentTarget))).data,
-                );
-                toast("Profile saved");
-              } catch (e) {
-                failure(e);
-              }
-            }}
-          >
-            <h2>{user.email}</h2>
-            <label>
-              Name
-              <input name="name" required defaultValue={user.name} />
-            </label>
-            <button>Save profile</button>
-          </form>
+          <div className="profile-grid">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  set(
+                    (await api.patch("/auth/me", fields(e.currentTarget))).data,
+                  );
+                  toast("Profile saved");
+                } catch (e) {
+                  failure(e);
+                }
+              }}
+            >
+              <small>{user.role} account</small>
+              <h2>{user.email}</h2>
+              <label>
+                Name
+                <input name="name" required defaultValue={user.name} />
+              </label>
+              <button>Save profile</button>
+            </form>
+            <EmailSettings user={user} set={set} />
+          </div>
         ) : user ? (
           <Reports user={user} />
+        ) : page === "Recover" ? (
+          <div className="recovery">
+            <Recovery back={() => go("Home")} />
+          </div>
         ) : (
           <div className="landing">
             <div>
@@ -139,6 +149,8 @@ function App() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (busy) return;
+                wait(true);
                 const data = fields(e.currentTarget);
                 try {
                   if (register) {
@@ -150,6 +162,8 @@ function App() {
                   go("Home");
                 } catch (e) {
                   failure(e);
+                } finally {
+                  wait(false);
                 }
               }}
             >
@@ -186,10 +200,23 @@ function App() {
                   placeholder="At least 10 characters"
                 />
               </label>
-              <button>{register ? "Register" : "Sign in"}</button>
+              <button disabled={busy}>
+                {busy ? "Please wait…" : register ? "Register" : "Sign in"}
+              </button>
+              {!register && (
+                <button
+                  type="button"
+                  className="link"
+                  disabled={busy}
+                  onClick={() => go("Recover")}
+                >
+                  Forgot password?
+                </button>
+              )}
               <button
                 type="button"
                 className="link"
+                disabled={busy}
                 onClick={() => go(register ? "Home" : "Register")}
               >
                 {register

@@ -1,0 +1,12 @@
+**
+!server/
+!server/*.ts
+!server/tsconfig.json
+!shared/
+!shared/*.ts
+!tsconfig.json
+!package.json
+!package-lock.json
+server/.env*
+server/dist/
+server/tests.ts

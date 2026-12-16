@@ -33,7 +33,10 @@ export const Notice = model(
       read: { type: Boolean, default: false },
     },
     { timestamps: true },
-  ).index({ recipient: 1, createdAt: -1 }),
+  )
+    .index({ recipient: 1, createdAt: -1 })
+    .index({ recipient: 1, _id: -1 })
+    .index({ recipient: 1, read: 1 }),
 );
 export function notify(recipient: Types.ObjectId, message: string) {
   return Notice.create({ recipient, message });

@@ -292,6 +292,9 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
       action: change.action,
       detail,
     });
-    return { status: issue.status };
+    return {
+      status: issue.status,
+      emailOwner: old !== issue.status ? issue.owner : undefined,
+    };
   });
 }

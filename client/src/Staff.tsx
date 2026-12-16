@@ -99,7 +99,8 @@ export function Staff({
             }}
           >
             <b>
-              {u.name} · {u.email}
+              {u.name} · {u.email} ·{" "}
+              {u.verified ? "Email verified" : "Email unverified"}
             </b>
             {u.role !== "Admin" && (
               <>
