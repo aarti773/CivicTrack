@@ -1,4 +1,6 @@
-import { scopeFor, transition, Audit, atomic } from "./workflow.js";
+import { scopeFor } from "./access.js";
+import { transition, Audit, atomic } from "./workflow.js";
+import { Zone, suggest } from "./routing.js";
 import { priority } from "./priority.js";
 import { position } from "./issues.js";
 import { nearby, deadline } from "./operations.js";
@@ -41,6 +43,7 @@ complaints.get("/", async (req, res) => {
   const items = await Issue.find(filter)
     .select(
       "-owner " +
+        (u.role === "Admin" ? "" : "-timeline.officer -timeline.assignedBy ") +
         (u.role === "Citizen"
           ? "-notes -officer -appeals.reviewer"
           : u.role === "Officer"
@@ -50,6 +53,10 @@ complaints.get("/", async (req, res) => {
     .sort({ createdAt: order, _id: order })
     .skip((page - 1) * 10)
     .limit(10);
+  const zones =
+    u.role === "Admin"
+      ? await Zone.find({ category: { $in: items.map((i) => i.category) } })
+      : [];
   const counts = await Issue.aggregate([
     { $match: scope },
     { $group: { _id: "$status", n: { $sum: 1 } } },
@@ -63,6 +70,7 @@ complaints.get("/", async (req, res) => {
     items: items.map((item) => ({
       ...item.toObject(),
       priority: priority(item),
+      routing: u.role === "Admin" ? suggest(item, zones) : undefined,
     })),
     total: await Issue.countDocuments(filter),
     counts,

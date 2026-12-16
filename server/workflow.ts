@@ -1,11 +1,12 @@
+import { scopeFor } from "./access.js";
 import { priority } from "./priority.js";
 import { alertFollowers } from "./follows.js";
-import { administrators, deadline, notify } from "./operations.js";
+import { administrators, notify, deadline } from "./operations.js";
 import { active, radius, levels } from "../shared/domain.js";
 import mongoose, { model, Schema } from "mongoose";
 import { z } from "zod";
 import { Department, User } from "./models.js";
-import { Issue } from "./issues.js";
+import { Issue, report } from "./issues.js";
 import { requireThat } from "./auth.js";
 import { ownPhotos } from "./images.js";
 mongoose.set("transactionAsyncLocalStorage", true);
@@ -37,6 +38,7 @@ export const action = z.discriminatedUnion("action", [
     .object({
       action: z.literal("Assign"),
       department: objectId,
+      ward: report.shape.ward.optional(),
       officer: objectId.optional(),
     })
     .strict(),
@@ -69,17 +71,6 @@ export const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("Deadline"), due: z.iso.datetime() }).strict(),
 ]);
 type Actor = InstanceType<typeof User>;
-export function scopeFor(u: Actor) {
-  if (u.role === "Citizen") return { owner: u._id };
-  if (u.role === "Officer") {
-    requireThat(u.department, "Missing department", 403);
-    return {
-      department: u.department,
-      $or: [{ officer: null }, { officer: u._id }],
-    };
-  }
-  return {};
-}
 export async function transition(u: Actor, tracking: string, input: unknown) {
   const change = action.parse(input);
   return atomic(async () => {
@@ -108,6 +99,7 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
         "Action unavailable at this stage",
         409,
       );
+    let assignment = {};
     const old = issue.status;
     const pending = issue.appeals.find((a) => a.decision === "Pending");
     if (pending)
@@ -151,10 +143,15 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
         break;
       case "Assign": {
         valid("Verified", "Assigned", "In progress");
-        requireThat(
-          await Department.exists({ _id: change.department }),
-          "Unknown department",
-        );
+        const unit = await Department.findById(change.department);
+        requireThat(unit, "Unknown department");
+        const ward = change.ward ?? issue.ward;
+        assignment = {
+          assignedTo: unit.name,
+          assignedBy: u._id,
+          ward,
+          officer: change.officer,
+        };
         if (change.officer)
           requireThat(
             await User.exists({
@@ -169,8 +166,16 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
           department: change.department,
           officer: change.officer,
           status: "Assigned",
+          ward,
         });
-        detail = change.department + " " + (change.officer || "");
+        detail =
+          unit.name +
+          " · ward " +
+          ward +
+          " · " +
+          change.department +
+          " " +
+          (change.officer || "");
         break;
       }
       case "Start":
@@ -247,12 +252,15 @@ export async function transition(u: Actor, tracking: string, input: unknown) {
           "Choose a future deadline",
         );
         detail = issue.due.toISOString() + " → " + change.due;
+        if (issue.due < new Date() || issue.escalated)
+          issue.missedDeadline = true;
         issue.due = new Date(change.due);
         issue.escalated = false;
         break;
     }
     if (old !== issue.status || change.action === "Assign")
       issue.timeline.push({
+        ...assignment,
         status: issue.status,
         remarks:
           change.action === "Review"

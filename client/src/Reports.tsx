@@ -1,3 +1,7 @@
+import { lazy, Suspense } from "react";
+const DepartmentsPanel = lazy(() => import("./Departments"));
+import { Submit } from "./ReportForm";
+import { Photos, Picker } from "./ReportFields";
 import { Following } from "./Following";
 import { Inbox, Rules } from "./Inbox";
 import { useState, useEffect } from "react";
@@ -7,8 +11,7 @@ import {
   states,
   levels,
   Status,
-  impacts,
-  areas,
+  active,
 } from "../../shared/domain";
 import { api, fields, failure, toast, Account } from "./api";
 import { MapView, Point } from "./Map";
@@ -27,8 +30,11 @@ export type Issue = {
     response?: string;
     requestedAt: string;
     reviewedAt?: string;
+    priorDue?: string;
+    nextDue?: string;
     from: string;
   }[];
+  routing?: { ward: string; department?: string; reason: string };
   tracking: string;
   ward: string;
   status: Status;
@@ -39,16 +45,24 @@ export type Issue = {
   due: string;
   photos: string[];
   location: { coordinates: Point };
-  timeline: { at: string; status: string; remarks: string; photos: string[] }[];
+  timeline: {
+    assignedTo?: string;
+    ward?: string;
+    officer?: string;
+    assignedBy?: string;
+    at: string;
+    status: string;
+    remarks: string;
+    photos: string[];
+  }[];
   notes: { text: string }[];
   escalations: string[];
   mergedInto?: string;
 };
-import { Submit } from "./ReportForm";
-import { Picker, Photos } from "./ReportFields";
 export function Reports({ user }: { user: Account }) {
   const [creating, create] = useState(false),
     [list, set] = useState<Issue[]>(),
+    [loadError, setLoadError] = useState(false),
     [page, go] = useState(1),
     [total, count] = useState(0),
     [revision, refresh] = useState(0);
@@ -68,6 +82,7 @@ export function Reports({ user }: { user: Account }) {
   useEffect(() => {
     let live = true;
     set(undefined);
+    setLoadError(false);
     api
       .get("/complaints", { params: { page, ...params } })
       .then((r) => {
@@ -88,7 +103,7 @@ export function Reports({ user }: { user: Account }) {
       .catch((e) => {
         if (live) {
           failure(e);
-          set([]);
+          setLoadError(true);
         }
       });
     return () => {
@@ -97,24 +112,34 @@ export function Reports({ user }: { user: Account }) {
   }, [page, revision, params]);
   return (
     <>
-      <h1>{user.role === "Citizen" ? "My reports" : "Service desk"}</h1>
-      {user.role === "Citizen" && (
-        <button onClick={() => create(!creating)}>
-          {creating ? "Cancel" : "+ Report issue"}
-        </button>
-      )}
+      <div className="page-title">
+        <h1>{user.role === "Citizen" ? "My reports" : "Service desk"}</h1>
+        {user.role === "Citizen" && (
+          <button onClick={() => create(!creating)}>
+            {creating ? "Cancel" : "+ Report issue"}
+          </button>
+        )}
+      </div>
       <Inbox revision={revision} />
       {user.role === "Citizen" && <Following />}
       {user.role === "Admin" && <Rules />}
-      {user.role === "Admin" && <Staff units={units} refresh={reload} />}
+      {user.role === "Admin" && (
+        <>
+          <Staff units={units} refresh={reload} />
+          <Suspense fallback="Loading departments…">
+            <DepartmentsPanel
+              units={units}
+              reload={reload}
+              revision={revision}
+            />
+          </Suspense>
+        </>
+      )}
       {user.role !== "Citizen" && (
-        <div className="row">
+        <div className="totals">
           {Object.entries({
             Total: states.reduce((n, s) => n + (stats[s] || 0), 0),
-            Pending:
-              (stats.Reported || 0) +
-              (stats.Verified || 0) +
-              (stats.Assigned || 0),
+            Pending: active.reduce((n, s) => n + (stats[s] || 0), 0),
             "In progress": stats["In progress"],
             Overdue: stats.overdue,
             Resolved: stats.Resolved,
@@ -129,6 +154,7 @@ export function Reports({ user }: { user: Account }) {
       <details>
         <summary>Find reports</summary>
         <form
+          className="filters"
           onSubmit={(e) => {
             e.preventDefault();
             go(1);
@@ -145,7 +171,7 @@ export function Reports({ user }: { user: Account }) {
           </label>
           <label>
             Ward
-            <input name="ward" />
+            <input name="ward" pattern="[0-9]{1,4}" />
           </label>
           <Picker name="category" options={categories} empty="All" />
           <Picker name="status" options={states} empty="All" />
@@ -162,7 +188,11 @@ export function Reports({ user }: { user: Account }) {
           }}
         />
       )}
-      {!list ? (
+      {loadError ? (
+        <section role="alert">
+          Could not load reports. <button onClick={reload}>Retry</button>
+        </section>
+      ) : !list ? (
         " Loading…"
       ) : !list.length ? (
         <section>No reports found.</section>
@@ -179,10 +209,10 @@ export function Reports({ user }: { user: Account }) {
               </p>
             )}
             <h2>
-              {item.category} · {item.ward}
+              {item.category} · Ward {item.ward}
             </h2>
             <b>
-              {item.severity} {item.anonymous ? "· Anonymous" : ""}
+              Severity · {item.severity} {item.anonymous ? "· Anonymous" : ""}
             </b>
             <p>{item.description}</p>
             <details>
@@ -209,6 +239,13 @@ export function Reports({ user }: { user: Account }) {
                   {new Date(a.requestedAt).toLocaleString()} · {a.from} ·{" "}
                   {a.reason}
                 </p>
+                {a.priorDue && a.nextDue && (
+                  <p>
+                    Deadline changed from{" "}
+                    {new Date(a.priorDue).toLocaleString()} to{" "}
+                    {new Date(a.nextDue).toLocaleString()}
+                  </p>
+                )}
                 {a.reviewedAt && (
                   <p>
                     {new Date(a.reviewedAt).toLocaleString()} · {a.response}
@@ -233,6 +270,7 @@ export function Reports({ user }: { user: Account }) {
             <Photos ids={item.photos} />
             <details>
               <summary>Location and history</summary>
+              <p>Deadline · {new Date(item.due).toLocaleString()}</p>
               <MapView
                 points={[
                   [item.location.coordinates[1], item.location.coordinates[0]],
@@ -241,6 +279,13 @@ export function Reports({ user }: { user: Account }) {
               {item.timeline.map((event, i) => (
                 <div key={i}>
                   <b>{event.status}</b> · {new Date(event.at).toLocaleString()}{" "}
+                  {event.assignedTo && (
+                    <p>
+                      {event.assignedTo} · Ward {event.ward}{" "}
+                      {event.officer && " · Officer " + event.officer}{" "}
+                      {event.assignedBy && " · Assigned by " + event.assignedBy}
+                    </p>
+                  )}
                   {event.remarks}
                   <Photos ids={event.photos} />
                 </div>

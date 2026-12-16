@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
 import { escalate } from "./worker.js";
-import { Issue } from "./issues.js";
+import { Issue, report } from "./issues.js";
 import { Photo } from "./images.js";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
@@ -218,6 +218,52 @@ test("CivicTrack integrated workflow", async (t) => {
       .send({ name: "Works" })
       .expect(201)
   ).body._id;
+  const zone = {
+    department,
+    ward: "15",
+    category: "Roads",
+    lat: 20,
+    lng: 77,
+    meters: 500,
+  };
+  const areas = "/api/admin/areas",
+    perf = "/api/admin/performance";
+  await citizen.get(perf).expect(403);
+  await citizen.put(areas).send(zone).expect(403);
+  await admin
+    .put(areas)
+    .send({ ...zone, meters: 0 })
+    .expect(400);
+  await admin
+    .put(areas)
+    .send({ ...zone, lat: 21 })
+    .expect(200);
+  assert.equal((await getItem(admin)).routing.department, undefined);
+  await admin.put(areas).send(zone).expect(200);
+  const routing = (await getItem(admin)).routing;
+  assert.equal(routing.ward, "15");
+  assert.equal(routing.department, department);
+  assert.equal((await getItem(citizen)).routing, undefined);
+  await other
+    .put(following)
+    .send({ point: { lat: 20.002, lng: 77 } })
+    .expect(200);
+  const alt = (
+    await admin
+      .post("/api/admin/departments")
+      .send({ name: "Emergency Works" })
+      .expect(201)
+  ).body._id;
+  await change(admin, "Assign", { department: alt, ward: "bad" }, 400);
+  await change(admin, "Assign", { department: alt, ward: "16" });
+  assert.equal(
+    (await updates())[0],
+    "Area update · Ward 16 · Roads · Assigned",
+  );
+  await other
+    .put(following)
+    .send({ point: { lat: 21, lng: 77 } })
+    .expect(200);
   const officer = (await other.get("/api/auth/me")).body._id;
   await change(admin, "Assign", { department, officer }, 400);
   await admin
@@ -227,7 +273,43 @@ test("CivicTrack integrated workflow", async (t) => {
   await other.get("/api/auth/me").expect(401);
   await other.post("/api/auth/login").send(second).expect(200);
   await change(other, "Start", {}, 404);
-  await change(admin, "Assign", { department, officer });
+  await change(admin, "Assign", { department, officer, ward: "12" });
+  const history = (await getItem(admin)).timeline.filter(
+    (a: { assignedTo?: string }) => a.assignedTo,
+  );
+  assert.deepEqual(
+    history.map((a: { ward: string }) => a.ward),
+    ["16", "12"],
+  );
+  assert.equal(history[1].officer, officer);
+  assert.equal((await getItem(citizen)).timeline.at(-1).officer, undefined);
+  const workloads = (await admin.get("/api/admin/departments")).body;
+  assert.equal(
+    workloads.find((d: { _id: string }) => d._id === department).workload,
+    1,
+  );
+  assert.equal(
+    workloads.find((d: { _id: string }) => d._id === alt).workload,
+    0,
+  );
+  await other.get(perf).expect(403);
+  const row = (
+    await admin.get(perf).query({ department, ward: "12" }).expect(200)
+  ).body[0];
+  assert.equal(row.pending, 1);
+  assert.equal(row.overdue, 1);
+  assert.equal(row.compliance, null);
+  assert.equal(row.hours, null);
+  assert.deepEqual((await admin.get(perf).query({ ward: "16" })).body, []);
+  assert.deepEqual((await admin.get(perf).query({ department: alt })).body, []);
+  assert.deepEqual(
+    (await admin.get(perf).query({ to: "2000-01-01" })).body,
+    [],
+  );
+  await admin
+    .get(perf)
+    .query({ from: "2025-01-01", to: "2024-01-01" })
+    .expect(400);
   await change(other, "Start");
   await change(other, "Note", { remarks: "Staff only" });
   assert.equal(
@@ -266,6 +348,16 @@ test("CivicTrack integrated workflow", async (t) => {
     decision: "Denied",
     remarks: "Repair verified",
   });
+  const measured = (await admin.get(perf).expect(200)).body[0];
+  assert.equal(measured.reopened, 1);
+  assert.equal(measured.compliance, 0);
+  assert.equal(measured.resolved, 1);
+  assert.equal(measured.pending, 0);
+  assert.equal(measured.name, "Works");
+  assert.equal(typeof measured.hours, "number");
+  const areaId = (await admin.get(areas)).body[0]._id;
+  await admin.delete(areas + "/" + areaId).expect(200);
+  assert.deepEqual((await admin.get(areas)).body, []);
   const final = await getItem(citizen);
   assert.equal(final.status, "Resolved");
   assert.deepEqual(
@@ -298,6 +390,26 @@ test("CivicTrack integrated workflow", async (t) => {
     (a: { action: string }) => a.action === "Report",
   );
   assert.equal(reportAudit.actor, undefined);
+  const sampleTime = new Date("2025-04-01T00:00:00Z");
+  await Issue.create({
+    ...report.parse(data),
+    owner: me._id,
+    department,
+    location: { type: "Point", coordinates: [77, 20] },
+    status: "Resolved",
+    createdAt: sampleTime,
+    resolvedAt: new Date(+sampleTime + 7200000),
+    due: new Date(+sampleTime + 10800000),
+  });
+  const sample = (
+    await admin
+      .get(perf)
+      .query({ from: "2025-04-01", to: "2025-04-01" })
+      .expect(200)
+  ).body[0];
+  assert.equal(sample.hours, 2);
+  assert.equal(sample.compliance, 100);
+  assert.equal(sample.reopened, 0);
   await citizen.post("/api/auth/logout").expect(200);
   await citizen.get("/api/auth/me").expect(401);
 });

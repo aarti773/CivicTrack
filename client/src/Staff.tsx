@@ -3,7 +3,12 @@ import { useEffect, useState } from "react";
 import { Account, api, fields, failure, toast } from "./api";
 import type { Issue } from "./Reports";
 import { upload } from "./ReportFields";
-export type Unit = { _id: string; name: string };
+export type Unit = {
+  _id: string;
+  name: string;
+  workload: number;
+  officers: { _id: string; name: string }[];
+};
 export function Staff({
   units,
   refresh,
@@ -86,6 +91,7 @@ export function Staff({
                   disabled: !!data.disabled,
                 });
                 update((n) => n + 1);
+                refresh();
                 toast("Account updated");
               } catch (e) {
                 failure(e);
@@ -97,14 +103,16 @@ export function Staff({
             </b>
             {u.role !== "Admin" && (
               <>
-                <p>Officer ID · {u._id}</p>
+                {u.role === "Officer" && (
+                  <p>Officer reference · {u._id.slice(-6)}</p>
+                )}
                 <label>
                   Role and department
                   <select name="department" defaultValue={u.department}>
                     <option value="">Citizen</option>
                     {units.map((d) => (
                       <option key={d._id} value={d._id}>
-                        Officer · {d.name}
+                        Officer · {d.name} · {d.workload} active
                       </option>
                     ))}
                   </select>
@@ -166,6 +174,11 @@ export function Actions({
     staff = user.role !== "Citizen",
     s = item.status;
   const [busy, wait] = useState(false);
+  const [department, chooseDepartment] = useState(
+    item.routing?.department ?? "",
+  );
+  const officers =
+    units.find((unit) => unit._id === department)?.officers ?? [];
   const pending = item.appeals?.find((a) => a.decision === "Pending");
   const choices = [
     admin && !!pending && "Review",
@@ -240,6 +253,10 @@ export function Actions({
             )}
             {action === "Review" && (
               <>
+                <p>
+                  Approval starts a new SLA period. Earlier deadlines and
+                  escalations stay in the history.
+                </p>
                 <input type="hidden" name="request" value={pending?._id} />
                 <label>
                   Decision
@@ -253,9 +270,32 @@ export function Actions({
             )}
             {action === "Assign" && (
               <>
+                <p>{item.routing?.reason}</p>
+                <p>
+                  Current ward {item.ward} · Suggested ward {item.routing?.ward}{" "}
+                  ·{" "}
+                  {units.find((d) => d._id === item.routing?.department)
+                    ?.name ?? "Select department"}
+                </p>
+                <label>
+                  Assigned ward
+                  <input
+                    name="ward"
+                    required
+                    pattern="[0-9]{1,4}"
+                    defaultValue={item.routing?.ward ?? item.ward}
+                  />
+                </label>
                 <label>
                   Department
-                  <select name="department" required>
+                  <select
+                    key={units.length}
+                    name="department"
+                    required
+                    value={department}
+                    onChange={(event) => chooseDepartment(event.target.value)}
+                  >
+                    <option value="">Select department</option>
                     {units.map((d) => (
                       <option key={d._id} value={d._id}>
                         {d.name}
@@ -264,8 +304,19 @@ export function Actions({
                   </select>
                 </label>
                 <label>
-                  Officer ID (optional, from accounts)
-                  <input name="officer" />
+                  Officer (optional)
+                  <select
+                    key={department}
+                    name="officer"
+                    disabled={!department}
+                  >
+                    <option value="">Department queue</option>
+                    {officers.map((o) => (
+                      <option key={o._id} value={o._id}>
+                        {o.name} · {o._id.slice(-6)}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               </>
             )}

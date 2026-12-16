@@ -1,31 +1,18 @@
 import { Router } from "express";
-import { Issue, filters } from "./issues.js";
-import { active } from "../shared/domain.js";
+import { Issue, filters, criteria } from "./issues.js";
+import { pending, overdue, countIf } from "./metrics.js";
 export const dashboard = Router();
-const pending = { $in: ["$status", active] };
-const overdue = { $and: [pending, { $lt: ["$due", "$$NOW"] }] };
-const countIf = (test: unknown) => ({ $sum: { $cond: [test, 1, 0] } });
+
 const cell = (i: number) => ({
   $round: [{ $arrayElemAt: ["$location.coordinates", i] }, 2],
 });
 dashboard.get("/", async (req, res) => {
-  const { from, to, ...query } = filters
+  const validated = filters
     .pick({ from: true, to: true, ward: true, status: true, category: true })
     .parse(req.query);
+  const { query } = criteria(validated);
   const [result] = await Issue.aggregate([
-    {
-      $match: {
-        ...query,
-        ...(from || to
-          ? {
-              createdAt: {
-                ...(from && { $gte: new Date(from) }),
-                ...(to && { $lt: new Date(Date.parse(to) + 86400000) }),
-              },
-            }
-          : {}),
-      },
-    },
+    { $match: query },
     {
       $facet: {
         stats: [
