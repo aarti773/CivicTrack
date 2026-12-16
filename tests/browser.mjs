@@ -15,6 +15,7 @@ try {
   const base = "http://127.0.0.1:" + server.address().port;
   process.env.CLIENT_ORIGIN = base;
   process.env.NODE_ENV = "test";
+  delete process.env.ENABLE_EMAIL;
   process.env.RESEND_API_KEY = "re_browser_fixture";
   const inbox = [];
   const originalFetch = globalThis.fetch;
@@ -57,10 +58,32 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(12000);
   await page.route("**://tile.openstreetmap.org/**", (route) => route.abort());
+  let releaseSession;
+  const pendingSession = new Promise((resolve) => {
+    releaseSession = resolve;
+  });
+  await page.route(
+    "**/api/auth/me",
+    async (route) => {
+      await pendingSession;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.goto(base);
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
+  await click("Public dashboard");
+  await page.getByText("No matching reports.").waitFor();
+  const sessionResponse = page.waitForResponse("**/api/auth/me");
+  releaseSession();
+  assert.equal((await sessionResponse).status(), 401);
+  await page.waitForLoadState("networkidle");
+  assert.ok(await page.getByText("No matching reports.").isVisible());
+  await click("Home");
+  assert.equal(await page.getByText("Forgot password?").count(), 0);
   await click("Create a citizen account");
+  await page.getByText(/Save your password securely/).waitFor();
   await page.getByLabel("Full name").fill("Browser Tester");
   await page.getByLabel("Email").fill("test@example.org");
   const citizenPassword = randomBytes(16).toString("hex");
@@ -77,6 +100,21 @@ try {
   await fillPassword(citizenPassword);
   await click("Register");
   await page.setViewportSize({ width: 360, height: 800 });
+  await click("Profile");
+  await page.getByLabel("Name", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByText("Email updates", { exact: true }).count(),
+    0,
+  );
+  await click("Sign out");
+  await page.getByRole("heading", { name: "Sign in" }).waitFor();
+  await page.getByLabel("Email").fill("test@example.org");
+  await fillPassword(citizenPassword);
+  await click("Sign in");
+  await page.getByText(/Notifications.*unread/).waitFor();
+  console.log("No-email registration, profile, login and inbox passed");
+  process.env.ENABLE_EMAIL = "true";
+  await page.reload();
   await click("Profile");
   await page.getByText("Email updates", { exact: true }).waitFor();
   assert.ok(
@@ -198,6 +236,45 @@ try {
   await fillPassword(password);
   await click("Sign in");
   await page.getByRole("heading", { name: "Service desk" }).waitFor();
+  await page.getByText("Override priority", { exact: true }).click();
+  await page.getByLabel("Effective priority").selectOption("Critical");
+  await page
+    .locator("textarea[name=remarks]:visible")
+    .fill("School access blocked");
+  await click("Priority");
+  await page.getByText(/Critical.*admin override/).click();
+  await page.getByText(/Suggested level.*High/).waitFor();
+  await page.getByText(/Public safety.*Immediate danger.*30/).waitFor();
+  await page.getByText(/Critical.*admin override/).click();
+  const neighbor = await browser.newContext({ baseURL: base });
+  const neighborLogin = {
+    email: "neighbor@example.org",
+    password: randomBytes(16).toString("hex"),
+  };
+  assert.equal(
+    (
+      await neighbor.request.post("/api/auth/register", {
+        data: { name: "Nearby resident", ...neighborLogin },
+      })
+    ).status(),
+    201,
+  );
+  assert.equal(
+    (
+      await neighbor.request.post("/api/auth/login", {
+        data: neighborLogin,
+      })
+    ).status(),
+    200,
+  );
+  assert.equal(
+    (
+      await neighbor.request.put("/api/notifications/following", {
+        data: { ward: "14" },
+      })
+    ).status(),
+    200,
+  );
   await page.getByText("Departments and accounts").click();
   await page.getByLabel("New department").fill("Road Maintenance");
   await click("Create department");
@@ -228,6 +305,17 @@ try {
     .locator("summary")
     .filter({ hasText: "Assign" })
     .waitFor({ state: "visible" });
+  const nearbyPage = await neighbor.newPage();
+  await nearbyPage.goto("/");
+  await nearbyPage.getByText(/Notifications.*1 unread/).click();
+  const alert = await nearbyPage
+    .getByText(/Area update.*Ward 14.*Verified/)
+    .innerText();
+  assert.doesNotMatch(
+    alert,
+    /Browser Tester|test@example.org|deep pothole|CT-/i,
+  );
+  await neighbor.close();
   await page.locator("aside").waitFor({ state: "hidden" });
   await page.screenshot({
     path: ".cache/screenshots/service.png",

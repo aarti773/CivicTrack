@@ -1,4 +1,5 @@
 import { sendStatus } from "./mail.js";
+import { waitUntil } from "@vercel/functions";
 import { scopeFor } from "./access.js";
 import { transition, Audit, atomic } from "./workflow.js";
 import { Zone, suggest } from "./routing.js";
@@ -84,9 +85,11 @@ complaints.post("/:tracking/actions", async (req, res) => {
     req.params.tracking,
     req.body,
   );
-  res.json({ status });
   if (emailOwner)
-    void sendStatus(emailOwner, req.params.tracking, status).catch(() =>
-      console.warn("Status email unavailable"),
+    waitUntil(
+      sendStatus(emailOwner, req.params.tracking, status).catch(() =>
+        console.warn("Status email unavailable"),
+      ),
     );
+  res.json({ status });
 });

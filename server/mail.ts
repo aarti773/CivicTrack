@@ -2,6 +2,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { User } from "./models.js";
 export const mailEnabled = () =>
   Boolean(
+    process.env.ENABLE_EMAIL === "true" &&
     process.env.RESEND_API_KEY &&
     (process.env.NODE_ENV !== "production" || process.env.MAIL_FROM),
   );

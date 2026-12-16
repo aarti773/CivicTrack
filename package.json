@@ -14,6 +14,7 @@
     "format": "prettier --write client/src server/*.ts shared/*.ts tests/*.mjs client/vite.config.ts client/index.html tsconfig.json server/tsconfig.json"
   },
   "dependencies": {
+    "@vercel/functions": "^4.0.1",
     "axios": "^1.22.0",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",

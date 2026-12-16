@@ -11,7 +11,8 @@ api.interceptors.response.use(
   (e) => {
     if (
       isExpired(e) &&
-      !["/auth/login", "/auth/logout"].includes(e.config?.url)
+      !["/auth/login", "/auth/logout"].includes(e.config?.url) &&
+      !(e.config?.url === "/auth/me" && e.config.method === "get")
     )
       window.dispatchEvent(new Event("expired"));
     return Promise.reject(e);

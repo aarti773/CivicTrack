@@ -1,4 +1,4 @@
-import { sendStatus } from "./mail.js";
+import { sendMail, sendStatus } from "./mail.js";
 import handler from "../api/index.js";
 import { configuration } from "./config.js";
 import { priority } from "./priority.js";
@@ -15,6 +15,20 @@ import mongoose from "mongoose";
 import { app } from "./app.js";
 import { User } from "./models.js";
 delete process.env.RESEND_API_KEY;
+delete process.env.ENABLE_EMAIL;
+test("Email stays disabled even when an old provider key is present", async (t) => {
+  process.env.RESEND_API_KEY = "unused";
+  t.after(() => {
+    delete process.env.RESEND_API_KEY;
+  });
+  const http = t.mock.method(globalThis, "fetch", async () => new Response());
+  assert.equal(await sendMail("user@example.org", "Test", "Test"), false);
+  await request(app)
+    .post("/api/auth/forgot")
+    .send({ email: "user@example.org" })
+    .expect(503);
+  assert.equal(http.mock.callCount(), 0);
+});
 process.env.JWT_SECRET = "a".repeat(40);
 test("Reject insecure production configuration and redact credentials", () => {
   const env = {
@@ -72,7 +86,9 @@ test("CivicTrack integrated workflow", async (t) => {
   await request(handler).get("/api/public?path=public&extra=1").expect(400);
   const deployed: typeof handler = (req, res) => {
     const params = new URL(req.url!, "https://example.org").searchParams;
-    Object.assign(req, { query: { ...Object.fromEntries(params), path: "public" } });
+    Object.assign(req, {
+      query: { ...Object.fromEntries(params), path: "public" },
+    });
     return handler(req, res);
   };
   await request(deployed).get("/api/public").expect(200);
@@ -530,8 +546,10 @@ test("CivicTrack integrated workflow", async (t) => {
   await t.test(
     "Email verification, consent and single-use password recovery",
     async (t) => {
+      process.env.ENABLE_EMAIL = "true";
       process.env.RESEND_API_KEY = "re_test_only";
       t.after(() => {
+        delete process.env.ENABLE_EMAIL;
         delete process.env.RESEND_API_KEY;
       });
       const messages: string[] = [];

@@ -17,6 +17,7 @@ import "./style.css";
 const Public = lazy(() => import("./Public"));
 function App() {
   const [user, set] = useState<Account | null>(),
+    [emailEnabled, setEmailEnabled] = useState(false),
     [page, go] = useState("Home"),
     [dark, toggle] = useState(localStorage.theme === "dark"),
     [busy, wait] = useState(false),
@@ -33,7 +34,7 @@ function App() {
     let timer: number;
     window.addEventListener("expired", () => {
       set(null);
-      go("Home");
+      go((current) => (current === "Public" ? current : "Home"));
     });
     window.addEventListener("toast", (e) => {
       say((e as CustomEvent).detail);
@@ -42,8 +43,12 @@ function App() {
     });
     api
       .get("/auth/me")
-      .then((r) => set(r.data))
+      .then((r) => {
+        setEmailEnabled(!!r.data.mailEnabled);
+        set(r.data);
+      })
       .catch((e) => {
+        setEmailEnabled(e.response?.headers?.["x-email-enabled"] === "true");
         if (e.response?.status !== 401) failure(e);
         set(null);
       });
@@ -142,11 +147,11 @@ function App() {
               </label>
               <button>Save profile</button>
             </form>
-            <EmailSettings user={user} set={set} />
+            {user.mailEnabled && <EmailSettings user={user} set={set} />}
           </div>
         ) : user ? (
           <Reports user={user} />
-        ) : page === "Recover" ? (
+        ) : emailEnabled && page === "Recover" ? (
           <div className="recovery">
             <Recovery back={() => go("Home")} />
           </div>
@@ -207,6 +212,11 @@ function App() {
                 />
               </label>
               <PasswordField creating={register} />
+              {register && !emailEnabled && (
+                <small>
+                  Save your password securely. Email recovery is unavailable.
+                </small>
+              )}
               {authError && (
                 <p className="auth-error" role="alert">
                   {authError}
@@ -215,7 +225,7 @@ function App() {
               <button disabled={busy}>
                 {busy ? "Please wait…" : register ? "Register" : "Sign in"}
               </button>
-              {!register && (
+              {!register && emailEnabled && (
                 <button
                   type="button"
                   className="link"

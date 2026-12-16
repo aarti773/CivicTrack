@@ -83,9 +83,11 @@ Screenshots from the browser test use synthetic records. View the [citizen porta
 
 ## Email and recovery
 
-Set `RESEND_API_KEY` in the server environment only. Use a sending-only key. Development defaults to `onboarding@resend.dev` for delivery to the account owner. Production also requires `MAIL_FROM` on a verified sender domain. Restart the API after configuration. Keep these secrets out of the frontend. The disposable demo runs without email by default.
+Email delivery is off by default. The email address identifies the account at sign-in. Registration, sign-in, report tracking and in-app notifications work without an email provider. Save your password securely because email recovery is unavailable in this mode.
 
-In Profile, request a verification code, enter it and opt into status updates. Verification is optional for sign-in. Only verified subscribers receive updates for their own report status changes. Delivery is best effort after the database transaction commits. Failed sends do not roll back reports or trigger retries. In-app notifications remain available.
+For an optional email deployment, set `ENABLE_EMAIL=true`, `RESEND_API_KEY` and `MAIL_FROM` on the server with a verified sender domain, then redeploy. Keep secrets out of the client.
+
+When enabled, in Profile, request a verification code, enter it and opt into status updates. Verification is optional for sign-in. Only verified subscribers receive updates for their own report status changes. Delivery is best effort after the database transaction commits. Failed sends do not roll back reports or trigger retries. In-app notifications remain available.
 
 Forgot password accepts an email and returns the same response for existing and unknown addresses. Use the emailed code within 15 minutes. The API stores only code hashes and accepts each code once. Resetting a password verifies the mailbox and revokes previous sessions. Wait one minute before requesting another code. Tests intercept outgoing email locally.
 

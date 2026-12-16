@@ -1,4 +1,5 @@
 import { digest, mailEnabled, issueCode } from "./mail.js";
+import { waitUntil } from "@vercel/functions";
 import { Router, RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
@@ -49,6 +50,16 @@ export const guard =
     next();
   };
 export const auth = Router();
+auth.use(
+  ["/forgot", "/reset", "/verification", "/verify"],
+  (_req, res, next) => {
+    if (!mailEnabled()) {
+      res.status(503).json({ error: "Email is disabled" });
+      return;
+    }
+    next();
+  },
+);
 const limit = rateLimit({
   windowMs: 900000,
   limit: 30,
@@ -71,15 +82,12 @@ const code = z
   .regex(/^[a-f0-9]{32}$/);
 auth.post("/forgot", mailLimit, async (req, res) => {
   const { email } = credentials.pick({ email: true }).parse(req.body);
-  requireThat(
-    mailEnabled(),
-    "Email recovery is unavailable in this environment",
-    503,
+  waitUntil(
+    issueCode(email, "reset").catch(() =>
+      console.warn("Recovery request failed"),
+    ),
   );
   res.status(202).json({ ok: true });
-  void issueCode(email, "reset").catch(() =>
-    console.warn("Recovery request failed"),
-  );
 });
 auth.post("/reset", mailLimit, async (req, res) => {
   const data = credentials.extend({ code }).parse(req.body);
@@ -185,7 +193,15 @@ function profile(user: InstanceType<typeof User>) {
     mailEnabled: mailEnabled(),
   };
 }
-auth.get("/me", guard(), (_, res) => res.json(profile(res.locals.user)));
+auth.get(
+  "/me",
+  (_, res, next) => {
+    res.set("X-Email-Enabled", String(mailEnabled()));
+    next();
+  },
+  guard(),
+  (_, res) => res.json(profile(res.locals.user)),
+);
 auth.patch("/me", guard(), async (req, res) => {
   const { name } = z.object({ name: label }).strict().parse(req.body);
   const user = await User.findByIdAndUpdate(
